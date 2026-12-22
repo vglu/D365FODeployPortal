@@ -54,10 +54,12 @@ public class PackageModificationService : IPackageModificationService
                 return (false, $"Model '{modelFileName}' already exists in package");
 
             // Add model based on package type
-            var result = package.PackageType switch
+            // V2-5: normalize first so stored variants like "unified"/"LCS " match the canonical labels
+            // (the switch patterns are exact; the PackageTypes helpers are trim- and case-insensitive).
+            var result = PackageTypes.NormalizeRequested(package.PackageType) switch
             {
-                "LCS" or "Merged" => await AddModelToLcsPackageAsync(package.StoredFilePath, modelFilePath),
-                "Unified" => await AddModelToUnifiedPackageAsync(package.StoredFilePath, modelFilePath),
+                PackageTypes.Lcs or PackageTypes.Merged => await AddModelToLcsPackageAsync(package.StoredFilePath, modelFilePath),
+                PackageTypes.Unified => await AddModelToUnifiedPackageAsync(package.StoredFilePath, modelFilePath),
                 _ => (false, $"Unsupported package type: {package.PackageType}")
             };
 
@@ -106,10 +108,11 @@ public class PackageModificationService : IPackageModificationService
             }
 
             // Remove model based on package type
-            var result = package.PackageType switch
+            // V2-5: normalize first (see AddModel) so stored case/whitespace variants still route.
+            var result = PackageTypes.NormalizeRequested(package.PackageType) switch
             {
-                "LCS" or "Merged" => await RemoveModelFromLcsPackageAsync(package.StoredFilePath, modelName),
-                "Unified" => await RemoveModelFromUnifiedPackageAsync(package.StoredFilePath, modelName),
+                PackageTypes.Lcs or PackageTypes.Merged => await RemoveModelFromLcsPackageAsync(package.StoredFilePath, modelName),
+                PackageTypes.Unified => await RemoveModelFromUnifiedPackageAsync(package.StoredFilePath, modelName),
                 _ => (false, $"Unsupported package type: {package.PackageType}")
             };
 
@@ -167,10 +170,11 @@ public class PackageModificationService : IPackageModificationService
                 return (false, $"License '{licenseFileName}' already exists in package");
 
             // Add license based on package type
-            var result = package.PackageType switch
+            // V2-5: normalize first (see AddModel) so stored case/whitespace variants still route.
+            var result = PackageTypes.NormalizeRequested(package.PackageType) switch
             {
-                "LCS" or "Merged" => await AddLicenseToLcsPackageAsync(package.StoredFilePath, licenseFilePath),
-                "Unified" => await AddLicenseToUnifiedPackageAsync(package.StoredFilePath, licenseFilePath),
+                PackageTypes.Lcs or PackageTypes.Merged => await AddLicenseToLcsPackageAsync(package.StoredFilePath, licenseFilePath),
+                PackageTypes.Unified => await AddLicenseToUnifiedPackageAsync(package.StoredFilePath, licenseFilePath),
                 _ => (false, $"Unsupported package type: {package.PackageType}")
             };
 
@@ -211,10 +215,11 @@ public class PackageModificationService : IPackageModificationService
                 return (false, "Package file not found");
 
             // Remove license based on package type
-            var result = package.PackageType switch
+            // V2-5: normalize first (see AddModel) so stored case/whitespace variants still route.
+            var result = PackageTypes.NormalizeRequested(package.PackageType) switch
             {
-                "LCS" or "Merged" => await RemoveLicenseFromLcsPackageAsync(package.StoredFilePath, licenseFileName),
-                "Unified" => await RemoveLicenseFromUnifiedPackageAsync(package.StoredFilePath, licenseFileName),
+                PackageTypes.Lcs or PackageTypes.Merged => await RemoveLicenseFromLcsPackageAsync(package.StoredFilePath, licenseFileName),
+                PackageTypes.Unified => await RemoveLicenseFromUnifiedPackageAsync(package.StoredFilePath, licenseFileName),
                 _ => (false, $"Unsupported package type: {package.PackageType}")
             };
 

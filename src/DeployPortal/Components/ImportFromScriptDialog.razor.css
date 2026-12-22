@@ -1,0 +1,17 @@
+/* Import from script dialog — layout bits that used to be inline styles. */
+.dp-import ::deep .dp-import-tint {
+    background: var(--mud-palette-background-gray);
+}
+
+.dp-import ::deep .dp-import-envlist {
+    max-height: 250px;
+    overflow-y: auto;
+}
+
+.dp-import ::deep .dp-import-transparent {
+    background: transparent;
+}
+
+.dp-import-key {
+    width: 180px;
+}

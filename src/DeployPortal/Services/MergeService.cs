@@ -108,7 +108,7 @@ public class MergeService
             OriginalFileName = outputFileName,
             StoredFilePath = outputPath,
             FileSizeBytes = fileInfo.Length,
-            PackageType = mergeType == "Unified" ? "Unified" : "Merged",
+            PackageType = mergeType == "Unified" ? PackageTypes.Unified : PackageTypes.Merged,
             UploadedAt = DateTime.UtcNow,
             ParentMergeFromId = packages[0].Id,
             MergeSourceNames = sourceNames

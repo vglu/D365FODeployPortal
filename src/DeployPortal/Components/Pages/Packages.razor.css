@@ -1,0 +1,11 @@
+/* Scoped styles for Packages.razor (page content only; dialogs render in a portal and keep inline styles). */
+.dp-packages-page ::deep .dp-pkg-type-select { width: 160px; }
+/* Archive tab has four icon actions, so its sticky Actions column (styled by .dp-col-actions in app.css) is wider. */
+.dp-packages-page ::deep .dp-archive-table th.dp-col-actions,
+.dp-packages-page ::deep .dp-archive-table td.dp-col-actions {
+    width: 160px;
+    min-width: 160px;
+    max-width: 160px;
+}
+
+/* Merge dialog styles moved to global app.css with the dialog itself (now the MergeDialog component). */

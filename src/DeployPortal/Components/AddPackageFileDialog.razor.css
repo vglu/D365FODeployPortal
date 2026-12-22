@@ -1,0 +1,15 @@
+.dp-drop-area {
+    position: relative;
+    border: 2px dashed var(--mud-palette-lines-inputs);
+    border-radius: var(--mud-default-borderradius);
+    padding: 16px;
+    text-align: center;
+}
+
+.dp-drop-area ::deep .dp-drop-input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    z-index: 1;
+}

@@ -1,30 +1,34 @@
 @using MudBlazor
 @inject DeployPortal.Services.PackageContent.IPackageModificationService ModificationService
 
-<MudDialog>
+<MudDialog Options="_options">
     <TitleContent>
-        <MudText Typo="Typo.h6">@(IsModel ? "Add model" : "Add license")</MudText>
+        <MudText Typo="Typo.h5" HtmlTag="h2">@(IsModel ? "Add model" : "Add license")</MudText>
     </TitleContent>
     <DialogContent>
         <MudStack Spacing="3">
             <MudText Typo="Typo.body2">
                 @if (IsModel)
                 {
-                    @("Upload model archive (.zip). For LCS packages, a .nupkg will be generated automatically.")
+                    @("Upload a model archive (.zip). For LCS packages, a .nupkg will be generated automatically. Models up to 512 MB are supported.")
                 }
                 else
                 {
-                    @("Select a .txt or .xml license file to add to the package.")
+                    @("Select a .txt or .xml license file to add to the package. License files are small (well under 1 MB).")
                 }
             </MudText>
-            <MudFileUpload @ref="_fileUpload" T="IReadOnlyList<IBrowserFile>" FilesChanged="OnFilesChanged" Accept="@AcceptFilter" MaximumFileCount="1">
-                <ActivatorContent>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.UploadFile"
-                               OnClick="OpenFilePickerAsync">
-                        @(IsModel ? "Choose .zip file" : "Choose license file")
-                    </MudButton>
-                </ActivatorContent>
-            </MudFileUpload>
+            <div class="dp-drop-area">
+                <MudFileUpload @ref="_fileUpload" T="IReadOnlyList<IBrowserFile>" FilesChanged="OnFilesChanged" Accept="@AcceptFilter" MaximumFileCount="1"
+                               Hidden="false" Disabled="@_busy"
+                               InputClass="mud-width-full mud-height-full dp-drop-input">
+                    <ActivatorContent>
+                        <MudStack AlignItems="AlignItems.Center" Spacing="1">
+                            <MudIcon Icon="@Icons.Material.Filled.UploadFile" Color="Color.Primary" />
+                            <MudText Typo="Typo.body2">@(IsModel ? "Drag a .zip file here, or click to choose" : "Drag a license file here, or click to choose")</MudText>
+                        </MudStack>
+                    </ActivatorContent>
+                </MudFileUpload>
+            </div>
             @if (_files != null && _files.Count > 0)
             {
                 <MudAlert Severity="Severity.Success" Dense="true">Selected: @_files[0].Name — click Add to upload.</MudAlert>
@@ -33,6 +37,10 @@
             {
                 <MudText Typo="Typo.caption" Color="Color.Default">Select a file above to enable the Add button.</MudText>
             }
+            @if (_busy)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" aria-label="Uploading file" />
+            }
             @if (_error != null)
             {
                 <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
@@ -40,7 +48,7 @@
         </MudStack>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton OnClick="Cancel" Disabled="@_busy">Cancel</MudButton>
         <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Submit" Disabled="@(_busy || _files == null || _files.Count == 0)">
             @(_busy ? "Adding…" : "Add")
         </MudButton>
@@ -57,6 +65,8 @@
     private string? _error;
     private bool _busy;
 
+    private static readonly DialogOptions _options = new() { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true };
+
     private string AcceptFilter => IsModel ? ".zip" : ".txt,.xml";
 
     private async Task OpenFilePickerAsync()
@@ -71,13 +81,31 @@
         _error = null;
     }
 
-    private void Cancel() => MudDialog.Cancel();
+    private void Cancel()
+    {
+        if (_busy) return;
+        MudDialog.Cancel();
+    }
+
+    private async Task SetDismissableAsync(bool dismissable)
+    {
+        try
+        {
+            var options = MudDialog.Options ?? new DialogOptions();
+            await MudDialog.SetOptionsAsync(options with { BackdropClick = dismissable, CloseOnEscapeKey = dismissable });
+        }
+        catch
+        {
+            // Options are caller-supplied; failing to toggle them must not break the upload.
+        }
+    }
 
     private async Task Submit()
     {
         if (_files == null || _files.Count == 0) return;
         _error = null;
         _busy = true;
+        await SetDismissableAsync(false);
         var file = _files[0];
         var tempPath = Path.Combine(Path.GetTempPath(), "DeployPortal_" + Guid.NewGuid().ToString("N")[..8] + Path.GetExtension(file.Name));
         try
@@ -97,11 +125,12 @@
         }
         catch (Exception ex)
         {
-            _error = ex.Message;
+            _error = $"Could not add the file: {ex.Message}";
         }
         finally
         {
             _busy = false;
+            await SetDismissableAsync(true);
             if (File.Exists(tempPath))
                 try { File.Delete(tempPath); } catch { }
         }

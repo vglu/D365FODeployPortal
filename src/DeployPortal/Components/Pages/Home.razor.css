@@ -1,0 +1,30 @@
+::deep .dp-stat-link {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+}
+
+::deep .dp-stat-link:hover {
+    text-decoration: none;
+}
+
+::deep .dp-stat-link:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 2px;
+    border-radius: var(--mud-default-borderradius);
+}
+
+::deep .dp-attention-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    align-items: center;
+}
+
+::deep .dp-empty-state {
+    text-align: center;
+}
+
+::deep .dp-inline-icon {
+    vertical-align: text-bottom;
+}

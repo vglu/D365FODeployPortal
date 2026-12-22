@@ -1,0 +1,5 @@
+/* Service principal setup guide — former inline styles. */
+.dp-sp-guide ::deep .dp-sp-script {
+    max-height: 400px;
+    overflow-y: auto;
+}

@@ -29,6 +29,9 @@ public class Environment
 
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Risk tier (Dev / UAT / Prod). Prod targets require a stronger deploy confirmation.</summary>
+    public EnvironmentType Type { get; set; } = EnvironmentType.Unknown;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<Deployment> Deployments { get; set; } = new List<Deployment>();

@@ -1,0 +1,7 @@
+/* Dialog renders in a portal; the wrapper div carries the scope attribute so ::deep reaches MudBlazor children. */
+.dp-lfb ::deep .dp-lfb-org { min-width: 140px; }
+.dp-lfb ::deep .dp-lfb-project { min-width: 200px; }
+.dp-lfb ::deep .dp-lfb-pipeline { min-width: 180px; }
+.dp-lfb ::deep .dp-lfb-builds { max-height: 280px; overflow: auto; }
+.dp-lfb ::deep .dp-lfb-action-col { width: 100px; }
+.dp-lfb ::deep .dp-lfb-tree { max-height: 320px; overflow-y: auto; }

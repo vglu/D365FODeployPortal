@@ -1,0 +1,24 @@
+@* ============================================================
+   StatusChip — the single way a DeploymentStatus is shown.
+   Colour, icon and label all come from DeploymentStatusDisplay,
+   so Deployments, DeploymentDetail and Home never diverge.
+   Status is communicated by icon + text, never colour alone.
+   ============================================================ *@
+
+<MudTooltip Text="@DeploymentStatusDisplay.Hint(Status)" Disabled="@(!ShowTooltip || string.IsNullOrEmpty(DeploymentStatusDisplay.Hint(Status)))">
+    <MudChip T="string"
+             Size="@Size"
+             Color="@DeploymentStatusDisplay.Color(Status)"
+             Icon="@DeploymentStatusDisplay.Icon(Status)"
+             Variant="Variant.Filled"
+             Class="@Class">
+        @DeploymentStatusDisplay.Label(Status)
+    </MudChip>
+</MudTooltip>
+
+@code {
+    [Parameter] public DeploymentStatus Status { get; set; }
+    [Parameter] public Size Size { get; set; } = Size.Small;
+    [Parameter] public bool ShowTooltip { get; set; } = true;
+    [Parameter] public string? Class { get; set; }
+}

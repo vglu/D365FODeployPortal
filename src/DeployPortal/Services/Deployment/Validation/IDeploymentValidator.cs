@@ -1,17 +1,14 @@
 namespace DeployPortal.Services.Deployment.Validation;
 
 /// <summary>
-/// Validator for deployment operations.
-/// Implements Chain of Responsibility pattern — validators can be chained together.
+/// Check that runs before <c>pac package deploy</c>, while PAC is bound to the target environment.
+/// The outcome after deploy is decided by <see cref="DeploymentOutcomeJudge"/>, not by validators.
 /// </summary>
 public interface IDeploymentValidator
 {
-    /// <summary>Whether this validator runs before or after <c>pac package deploy</c>.</summary>
-    DeploymentValidationPhase Phase { get; }
-
     /// <summary>
-    /// Validates deployment context.
-    /// Throws InvalidOperationException if validation fails.
+    /// Throws InvalidOperationException if the deployment must not start.
+    /// <paramref name="ct"/> cancels any pre-deploy waiting (e.g. the FO host busy-wait) on app shutdown.
     /// </summary>
-    Task ValidateAsync(DeploymentContext context, Action<string>? onLog = null);
+    Task ValidateAsync(DeploymentContext context, Action<string>? onLog = null, CancellationToken ct = default);
 }

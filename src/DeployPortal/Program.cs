@@ -137,7 +137,6 @@ try
     // Validators (order matters: Pre-deploy validators first, then post-deploy)
     builder.Services.AddScoped<IDeploymentValidator, PreDeployAuthValidator>();
     builder.Services.AddScoped<IDeploymentValidator, PreDeployFoHostValidator>();
-    builder.Services.AddScoped<IDeploymentValidator, PostDeployLogValidator>();
     
     // Main deploy service (orchestrator)
     builder.Services.AddScoped<IDeployService, DeployPortal.Services.Deployment.DeployService>();
@@ -250,6 +249,7 @@ try
             }
         }
         EnsureColumn("Environments", "OrganizationFriendlyName", "TEXT NULL");
+        EnsureColumn("Environments", "Type", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("Packages", "MergeSourceNames", "TEXT NULL");
         EnsureColumn("Packages", "DevOpsTaskUrl", "TEXT NULL");
         EnsureColumn("Deployments", "DevOpsTaskUrl", "TEXT NULL");
@@ -257,6 +257,7 @@ try
         EnsureColumn("Deployments", "ReleaseUrl", "TEXT NULL");
         EnsureColumn("Deployments", "IsArchived", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("Deployments", "ArchivedAt", "TEXT NULL");
+        EnsureColumn("Deployments", "IsSimulated", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("Packages", "IsArchived", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("Packages", "ArchivedAt", "TEXT NULL");
 
@@ -307,17 +308,31 @@ try
         }
         EnsureAppSettingsTable(db);
 
-        // Ensure placeholder environment for Release Pipeline deployments
-        if (!db.Environments.Any(e => e.Name == "Release Pipeline"))
+        // Ensure placeholder environment for Release Pipeline deployments.
+        // Match by Name OR Url: Environments.Url is unique, so looking up by both fields could miss
+        // an existing row and then insert a duplicate Url (startup crash).
+        var releasePlaceholder = db.Environments.FirstOrDefault(e => e.Name == "Release Pipeline" || e.Url == "https://dev.azure.com");
+        if (releasePlaceholder == null)
         {
             db.Environments.Add(new DeployPortal.Models.Environment
             {
                 Name = "Release Pipeline",
-                Url = "https://dev.azure.com"
+                Url = "https://dev.azure.com",
+                // Record-keeping placeholder only — keep it out of the active deploy picker.
+                IsActive = false
                 // HasServicePrincipal is computed property, no need to set
             });
             db.SaveChanges();
             Log.Information("Created placeholder environment 'Release Pipeline'");
+        }
+        else if (releasePlaceholder.IsActive)
+        {
+            // E5/E10: this placeholder must never be an active deploy target — an active row appears in
+            // the Deploy environment picker and would queue a PAC deploy against https://dev.azure.com.
+            // Older databases seeded it active; enforce the inactive invariant on startup.
+            releasePlaceholder.IsActive = false;
+            db.SaveChanges();
+            Log.Information("Deactivated 'Release Pipeline' placeholder environment (must stay inactive).");
         }
     }
 
@@ -457,7 +472,7 @@ try
     {
         var source = await pkg.GetByIdAsync(id);
         if (source == null) return Results.NotFound("Package not found.");
-        if (source.PackageType != "LCS" && source.PackageType != "Merged")
+        if (!DeployPortal.Models.PackageTypes.IsLcsLayout(source.PackageType))
             return Results.BadRequest($"Cannot convert {source.PackageType} to Unified. Only LCS or Merged.");
         try
         {
@@ -475,7 +490,7 @@ try
     {
         var source = await pkg.GetByIdAsync(id);
         if (source == null) return Results.NotFound("Package not found.");
-        if (source.PackageType != "Unified")
+        if (!DeployPortal.Models.PackageTypes.IsUnified(source.PackageType))
             return Results.BadRequest($"Cannot convert {source.PackageType} to LCS. Only Unified.");
         try
         {
@@ -647,7 +662,34 @@ try
             };
             db.Deployments.Add(d);
             await db.SaveChangesAsync();
-            await orchestrator.EnqueueAsync(d.Id);
+            // E6: the production guard (typed confirmation) lives in the UI; the API has no equivalent.
+            // Don't block automation, but record a warning in the deployment's own log/history when the
+            // target is production or an unclassified (possibly production) environment.
+            if (env.Type is DeployPortal.Models.EnvironmentType.Prod or DeployPortal.Models.EnvironmentType.Unknown)
+            {
+                db.DeploymentLogs.Add(new DeployPortal.Models.DeploymentLog
+                {
+                    DeploymentId = d.Id,
+                    Timestamp = DateTime.UtcNow,
+                    Level = "Warning",
+                    Message = $"Started via API to a {env.Type} environment without the UI production guard (typed confirmation). Verify this was intended."
+                });
+                await db.SaveChangesAsync();
+            }
+            try
+            {
+                await orchestrator.EnqueueAsync(d.Id);
+            }
+            catch (Exception enqueueEx)
+            {
+                // V2-2: the row is persisted as Queued but never reached the worker's queue. Leaving it
+                // Queued would let startup recovery re-queue and install it later. Mark it Failed.
+                d.Status = DeployPortal.Models.DeploymentStatus.Failed;
+                d.CompletedAt = DateTime.UtcNow;
+                d.ErrorMessage = $"Could not queue for deployment: {ExceptionHelper.GetDisplayMessage(enqueueEx)}";
+                try { await db.SaveChangesAsync(); } catch { /* best effort */ }
+                throw;
+            }
             return Results.Created($"/api/deployments/{d.Id}", new { deploymentId = d.Id, status = "Queued" });
         }
         catch (Exception ex)
@@ -697,20 +739,16 @@ try
     .WithOpenApi()
     .Produces<DeploymentDto>(200).Produces(404);
 
-    // Cancel a queued (or in-progress) deployment. Prevents it from being re-queued on app restart.
-    api.MapPost("/deployments/{id:int}/cancel", async (int id, IDbContextFactory<AppDbContext> dbFactory) =>
+    // Cancel a deployment that has not started installing (Queued, Merging, Converting).
+    api.MapPost("/deployments/{id:int}/cancel", async (int id, DeploymentOrchestrator orchestrator) =>
     {
-        await using var db = await dbFactory.CreateDbContextAsync();
-        var d = await db.Deployments.FindAsync(id);
-        if (d == null)
-            return Results.NotFound("Deployment not found.");
-        if (d.Status == DeployPortal.Models.DeploymentStatus.Success || d.Status == DeployPortal.Models.DeploymentStatus.Failed || d.Status == DeployPortal.Models.DeploymentStatus.Cancelled)
-            return Results.BadRequest($"Deployment is already {d.Status}. Only Queued, Converting, or Deploying can be cancelled.");
-        d.Status = DeployPortal.Models.DeploymentStatus.Cancelled;
-        d.CompletedAt = DateTime.UtcNow;
-        d.ErrorMessage = "Cancelled by user.";
-        await db.SaveChangesAsync();
-        return Results.Ok(new { deploymentId = id, status = "Cancelled" });
+        var cancel = await orchestrator.CancelAsync(id);
+        return cancel.Outcome switch
+        {
+            CancelDeploymentOutcome.Cancelled => Results.Ok(new { deploymentId = id, status = "Cancelled" }),
+            CancelDeploymentOutcome.NotFound => Results.NotFound(cancel.Message),
+            _ => Results.BadRequest(cancel.Message)
+        };
     })
     .WithName("CancelDeployment")
     .WithOpenApi()

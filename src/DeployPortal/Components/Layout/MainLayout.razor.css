@@ -1,0 +1,75 @@
+/* Scoped styles for MainLayout. Plain wrappers carry the scope attribute; ::deep reaches MudBlazor children. */
+.dp-appbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dp-appbar-brand ::deep .dp-appbar-title {
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.dp-appbar-brand ::deep .dp-appbar-version {
+    color: rgba(255, 255, 255, 0.7);
+    border-color: rgba(255, 255, 255, 0.3);
+    height: 20px;
+}
+
+.dp-sim-banner {
+    position: sticky;
+    top: 48px;
+    z-index: 1;
+    margin-bottom: 8px;
+}
+
+.dp-footer {
+    border-top: 1px solid var(--mud-palette-lines-default);
+    padding: 16px 0;
+    margin-top: auto;
+}
+
+.dp-footer ::deep .dp-footer-text {
+    opacity: 0.7;
+}
+
+.dp-footer ::deep .dp-footer-link {
+    opacity: 0.9;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.dp-about ::deep .dp-about-avatar {
+    width: 72px;
+    height: 72px;
+}
+
+.dp-about ::deep .dp-about-title {
+    font-weight: 700;
+}
+
+.dp-about ::deep .dp-about-description {
+    max-width: 400px;
+    opacity: 0.8;
+}
+
+.dp-about ::deep .dp-about-divider {
+    width: 80%;
+}
+
+.dp-about ::deep .dp-about-contacts {
+    width: 100%;
+}
+
+.dp-about ::deep .dp-about-link {
+    text-decoration: none;
+}
+
+.dp-about ::deep .dp-about-table {
+    max-width: 360px;
+}
+
+.dp-about-label {
+    opacity: 0.6;
+    width: 140px;
+}

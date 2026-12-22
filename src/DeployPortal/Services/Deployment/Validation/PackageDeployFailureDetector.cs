@@ -5,17 +5,17 @@ namespace DeployPortal.Services.Deployment.Validation;
 /// </summary>
 public static class PackageDeployFailureDetector
 {
-    // Explicit failure markers observed in PAC / PackageDeployer output.
-    // Keep specific enough to avoid false positives on unrelated warnings.
-    private static readonly string[] FailureMarkers =
+    // Explicit install-failure markers observed in PAC / PackageDeployer output.
+    // Any of these fails the deployment, even if PAC later prints Result:SUCCESS.
+    private static readonly string[] HardFailureMarkers =
     [
         "RaiseFailEvent",
         "Installation failed for Finance and Operations",
         "Error: Installation failed",
+        "PROCESS COMPLETED. Result:FAILED",
         "Failed to Load the Import Configuration",
         "Config File Missing",
         "Selected Plugin is null",
-        "PackageDeployVerb Error",
         "Package deployment failed",
         "The installation of the package failed",
         "Failed to parse package",
@@ -27,6 +27,23 @@ public static class PackageDeployFailureDetector
         "Environment has unexpected state",
         "Request cannot be accepted on the host environment"
     ];
+
+    // Generic error markers. Package Deployer also logs these for errors it recovers from
+    // (e.g. a dropped connection while updating the packageHistoryRecord bookkeeping row),
+    // so they count as failure only when PAC did not report Result:SUCCESS.
+    private static readonly string[] SoftFailureMarkers =
+    [
+        "PackageDeployVerb Error"
+    ];
+
+    // Errors about Package Deployer's own history/status bookkeeping record. Not an install failure.
+    private static readonly string[] NonFatalContextMarkers =
+    [
+        "packageHistoryRecord",
+        "PackageHistory entity record"
+    ];
+
+    private const string SuccessCompletionMarker = "PROCESS COMPLETED. Result:SUCCESS";
 
     /// <summary>
     /// Markers that mean the FO Application Host will not accept packages right now.
@@ -44,28 +61,38 @@ public static class PackageDeployFailureDetector
 
     /// <summary>
     /// Returns the first line that indicates deployment failure, or null if none found.
+    /// Hard markers always count. Generic error lines count only when PAC did not report
+    /// <c>Result:SUCCESS</c>, and never when they concern the packageHistoryRecord bookkeeping.
     /// </summary>
     public static string? FindFailureEvidence(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return null;
 
-        foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        var lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .ToList();
+
+        foreach (var line in lines)
         {
-            var trimmed = line.Trim();
+            if (ContainsAny(line, HardFailureMarkers))
+                return line;
+        }
+
+        if (HasSuccessResult(text))
+            return null;
+
+        foreach (var line in lines)
+        {
+            if (ContainsAny(line, NonFatalContextMarkers))
+                continue;
 
             // PAC CLI summary lines: "Error: <message>"
-            if (trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
-                && trimmed.Length > "Error:".Length)
-            {
-                return trimmed;
-            }
+            if (line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) && line.Length > "Error:".Length)
+                return line;
 
-            foreach (var marker in FailureMarkers)
-            {
-                if (trimmed.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                    return trimmed;
-            }
+            if (ContainsAny(line, SoftFailureMarkers))
+                return line;
         }
 
         return null;
@@ -82,15 +109,36 @@ public static class PackageDeployFailureDetector
         foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
             var trimmed = line.Trim();
-            foreach (var marker in FoHostBusyMarkers)
-            {
-                if (trimmed.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                    return trimmed;
-            }
+            if (ContainsAny(trimmed, FoHostBusyMarkers))
+                return trimmed;
         }
 
         return null;
     }
 
     public static bool HasFailure(string? text) => FindFailureEvidence(text) != null;
+
+    /// <summary>Package Deployer printed its final <c>Result:SUCCESS</c> line.</summary>
+    public static bool HasSuccessResult(string? text) => FindSuccessLine(text) != null;
+
+    public static string? FindSuccessLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        return text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.Contains(SuccessCompletionMarker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool ContainsAny(string line, string[] markers)
+    {
+        foreach (var marker in markers)
+        {
+            if (line.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 }

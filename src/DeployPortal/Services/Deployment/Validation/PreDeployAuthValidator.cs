@@ -16,9 +16,8 @@ public class PreDeployAuthValidator : IDeploymentValidator
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public DeploymentValidationPhase Phase => DeploymentValidationPhase.PreDeploy;
 
-    public Task ValidateAsync(DeploymentContext context, Action<string>? onLog = null)
+    public Task ValidateAsync(DeploymentContext context, Action<string>? onLog = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(context);
 

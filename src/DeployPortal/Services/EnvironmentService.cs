@@ -46,7 +46,7 @@ public class EnvironmentService
         return await db.Environments.FindAsync(id);
     }
 
-    public async Task<Models.Environment> CreateAsync(string name, string url, string tenantId, string applicationId, string clientSecret)
+    public async Task<Models.Environment> CreateAsync(string name, string url, string tenantId, string applicationId, string clientSecret, Models.EnvironmentType type = Models.EnvironmentType.Unknown)
     {
         var env = new Models.Environment
         {
@@ -56,6 +56,7 @@ public class EnvironmentService
             ApplicationId = applicationId ?? string.Empty,
             ClientSecretEncrypted = string.IsNullOrEmpty(clientSecret) ? string.Empty : _secretService.Encrypt(clientSecret),
             IsActive = true,
+            Type = type,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -67,7 +68,7 @@ public class EnvironmentService
         return env;
     }
 
-    public async Task UpdateAsync(int id, string name, string url, string tenantId, string applicationId, string? newClientSecret, string? organizationFriendlyName = null)
+    public async Task UpdateAsync(int id, string name, string url, string tenantId, string applicationId, string? newClientSecret, string? organizationFriendlyName = null, Models.EnvironmentType? type = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
         var env = await db.Environments.FindAsync(id);
@@ -77,6 +78,8 @@ public class EnvironmentService
         env.Url = url;
         env.TenantId = tenantId ?? string.Empty;
         env.ApplicationId = applicationId ?? string.Empty;
+        if (type.HasValue)
+            env.Type = type.Value;
         if (organizationFriendlyName != null)
             env.OrganizationFriendlyName = string.IsNullOrWhiteSpace(organizationFriendlyName) ? null : organizationFriendlyName.Trim();
 
@@ -115,8 +118,9 @@ public class EnvironmentService
         var isolatedAuthDir = _directoryManager.CreateIsolatedDirectory(envId);
         try
         {
-            await _pacAuthService.AuthenticateAsync(env, isolatedAuthDir, onLog: null);
-            var whoOutput = await _pacAuthService.WhoAmIAsync(isolatedAuthDir);
+            string whoOutput;
+            using (var session = await _pacAuthService.BindAsync(env, isolatedAuthDir, onLog: null))
+                whoOutput = session.WhoOutput;
             var friendlyName = PacAuthWhoParser.ParseOrganizationFriendlyName(whoOutput);
             if (!string.IsNullOrWhiteSpace(friendlyName))
             {
@@ -144,8 +148,9 @@ public class EnvironmentService
         var isolatedAuthDir = _directoryManager.CreateIsolatedDirectory(envId);
         try
         {
-            await _pacAuthService.AuthenticateAsync(env, isolatedAuthDir, onLog: null);
-            var whoOutput = await _pacAuthService.WhoAmIAsync(isolatedAuthDir);
+            string whoOutput;
+            using (var session = await _pacAuthService.BindAsync(env, isolatedAuthDir, onLog: null))
+                whoOutput = session.WhoOutput;
             var friendlyName = PacAuthWhoParser.ParseOrganizationFriendlyName(whoOutput);
             await UpdateOrganizationFriendlyNameAsync(envId, friendlyName);
             _logger.LogInformation("Refreshed Organization Friendly Name for {Url}: {FriendlyName}", env.Url, friendlyName ?? "(empty)");
@@ -153,6 +158,68 @@ public class EnvironmentService
         finally
         {
             _directoryManager.DeleteIsolatedDirectory(isolatedAuthDir);
+        }
+    }
+
+    /// <summary>
+    /// Runs pac auth + who against the given credentials WITHOUT persisting anything (isolated temp dir, deleted afterwards).
+    /// For a saved environment pass <paramref name="envId"/>; a blank <paramref name="clientSecret"/> then falls back to the stored secret.
+    /// Service Principal only (interactive device-code sign-in cannot run unattended).
+    /// </summary>
+    public async Task<(bool ok, string message)> TestConnectionAsync(
+        int? envId, string name, string url, string tenantId, string applicationId, string? clientSecret)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return (false, "URL is required.");
+        if (string.IsNullOrWhiteSpace(applicationId) || string.IsNullOrWhiteSpace(tenantId))
+            return (false, "Test connection requires a Service Principal (Tenant ID, Application ID and secret). Interactive sign-in cannot be tested unattended.");
+
+        string encrypted;
+        if (!string.IsNullOrEmpty(clientSecret))
+            encrypted = _secretService.Encrypt(clientSecret);
+        else if (envId.HasValue)
+        {
+            var stored = await GetByIdAsync(envId.Value);
+            encrypted = stored?.ClientSecretEncrypted ?? string.Empty;
+        }
+        else
+            encrypted = string.Empty;
+        if (string.IsNullOrEmpty(encrypted))
+            return (false, "Client Secret is required to test the connection.");
+
+        var transient = new Models.Environment
+        {
+            Id = envId ?? 0,
+            Name = string.IsNullOrWhiteSpace(name) ? "ConnectionTest" : name,
+            Url = url.Trim(),
+            TenantId = tenantId.Trim(),
+            ApplicationId = applicationId.Trim(),
+            ClientSecretEncrypted = encrypted
+        };
+
+        string? isolatedAuthDir = null;
+        try
+        {
+            isolatedAuthDir = _directoryManager.CreateIsolatedDirectory(envId ?? 0);
+            string whoOutput;
+            // V2-4: do NOT take the shared auth/bind gate for a UI connection test — a hang here must not
+            // stall queued deployments. Its isolated auth dir + unique profile keep it independent.
+            using (var session = await _pacAuthService.BindAsync(transient, isolatedAuthDir, onLog: null, useAuthBindGate: false))
+                whoOutput = session.WhoOutput;
+            var friendly = PacAuthWhoParser.ParseOrganizationFriendlyName(whoOutput);
+            return (true, string.IsNullOrWhiteSpace(friendly)
+                ? "Connection OK."
+                : $"Connection OK. Organization: {friendly}");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Test connection failed for {Url}", url);
+            return (false, ExceptionHelper.GetDisplayMessage(ex));
+        }
+        finally
+        {
+            if (isolatedAuthDir != null)
+                _directoryManager.DeleteIsolatedDirectory(isolatedAuthDir);
         }
     }
 
@@ -199,7 +266,8 @@ public class EnvironmentService
             ApplicationId = e.ApplicationId,
             ClientSecretEncrypted = e.ClientSecretEncrypted,
             OrganizationFriendlyName = e.OrganizationFriendlyName,
-            IsActive = e.IsActive
+            IsActive = e.IsActive,
+            Type = e.Type
         }).ToList();
     }
 
@@ -220,6 +288,7 @@ public class EnvironmentService
                 ClientSecretEncrypted = dto.ClientSecretEncrypted ?? string.Empty,
                 OrganizationFriendlyName = string.IsNullOrWhiteSpace(dto.OrganizationFriendlyName) ? null : dto.OrganizationFriendlyName.Trim(),
                 IsActive = dto.IsActive,
+                Type = dto.Type,
                 CreatedAt = DateTime.UtcNow
             };
             db.Environments.Add(env);

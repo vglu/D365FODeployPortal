@@ -1,0 +1,16 @@
+/* Scoped styles for DeploymentTable. ::deep reaches into MudBlazor child components. */
+.dp-deploy-table ::deep .dp-filter-field {
+    flex: 1 1 200px;
+    max-width: 300px;
+    min-width: 160px;
+}
+
+.dp-deploy-table ::deep .dp-col-links,
+.dp-deploy-table ::deep .dp-col-actions {
+    width: 1%;
+    white-space: nowrap;
+}
+
+.dp-deploy-table ::deep .dp-cell-center {
+    text-align: center;
+}

@@ -1,0 +1,424 @@
+@* Deploy a package via an Azure DevOps Release Pipeline (hand-off; outcome lives in Azure DevOps).
+   Usage: <ReleasePipelineDialog @bind-Visible="_releaseDialogOpen" Package="@_selectedReleasePackage" />
+   All org/project/PAT/pipeline/feed/upload state lives here. On success it records a HandedOff
+   deployment itself and shows its own result dialog — the parent needs nothing back. *@
+@inject ISettingsService SettingsSvc
+@inject ISecretProtectionService SecretSvc
+@inject AzureDevOpsReleaseService ReleaseService
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<MudDialog Visible="@Visible" VisibleChanged="@OnVisibleChanged"
+           Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = !_releaseUploading, BackdropClick = !_releaseUploading })">
+    <TitleContent>
+        <MudText Typo="Typo.h5">Deploy via Release Pipeline</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (_releaseStep == 1)
+        {
+            <MudText Typo="Typo.body2" Class="mb-3">Connect to Azure DevOps and select a Release Pipeline. PAT needs Release (Read &amp; execute) or manage.</MudText>
+            <MudTextField @bind-Value="_releaseOrg" Label="Organization" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+            <MudTextField @bind-Value="_releaseProject" Label="Project" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+            @if (_hasSavedReleasePat && !_showReleasePatField)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+                    <MudText Typo="Typo.body2">PAT: @_savedReleasePatMasked</MudText>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => { _showReleasePatField = true; })">Change</MudButton>
+                </MudStack>
+            }
+            @if (_showReleasePatField || !_hasSavedReleasePat)
+            {
+                <MudTextField @bind-Value="_releasePat" Label="Personal Access Token" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2"
+                              Placeholder="PAT with Release scope" />
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2"
+                       Disabled="@(string.IsNullOrWhiteSpace(GetReleaseEffectivePat()) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject) || _releaseLoadingPipelines)"
+                       OnClick="@LoadReleasePipelines">
+                @(_releaseLoadingPipelines ? "Loading..." : "Load pipelines")
+            </MudButton>
+            @if (!string.IsNullOrEmpty(_releaseError))
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" CloseIconClicked="@(() => _releaseError = "")">@_releaseError</MudAlert>
+            }
+            @if (_releasePipelines.Count > 0)
+            {
+                <MudText Typo="Typo.body1" Class="mt-4 mb-2 dp-strong">Select pipeline:</MudText>
+                <MudList T="string" Dense="true" Class="dp-pipeline-list">
+                    @foreach (var p in _releasePipelines)
+                    {
+                        <MudListItem T="string" OnClick="@(() => SelectReleasePipeline(p))">[@p.Id] @p.Name</MudListItem>
+                    }
+                </MudList>
+            }
+        }
+        @if (_releaseStep == 2 && _releaseDefinitionDetail != null)
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">Pipeline: <strong>@_releaseDefinitionDetail.Name</strong></MudText>
+            <MudText Typo="Typo.body1" Class="mb-2 dp-strong">Select artifact for Universal Package upload:</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Default" Class="mb-2">
+                Choose the Universal Package artifact. Other artifacts (e.g. Build) will use latest version automatically.
+            </MudText>
+            <MudRadioGroup T="string" @bind-Value="_releaseSelectedAlias">
+                @foreach (var art in _releaseDefinitionDetail.Artifacts)
+                {
+                    <MudRadio T="string" Value="@art.Alias" Color="Color.Primary">
+                        <MudText Typo="Typo.body2">
+                            @art.Alias
+                            <MudChip T="string" Size="Size.Small" Color="@(art.Type == "Build" ? Color.Info : Color.Primary)" Class="ml-2">@art.Type</MudChip>
+                        </MudText>
+                    </MudRadio>
+                }
+            </MudRadioGroup>
+            @if (!string.IsNullOrEmpty(_releaseSelectedAlias))
+            {
+                <MudSelect T="string" @bind-Value="_releaseFeedFromList" Label="Feed name (Azure Artifacts)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3"
+                           Placeholder="Select feed" HelperText="Select existing feed or «Other» to type a name."
+                           OnClose="@SyncReleaseFeedFromSelect">
+                    @foreach (var name in _releaseFeedSelectOptions)
+                    {
+                        <MudSelectItem T="string" Value="@name">@(name == ReleaseFeedOtherOption ? "— Other (type below) —" : name)</MudSelectItem>
+                    }
+                </MudSelect>
+                @if (_releaseFeedFromList == ReleaseFeedOtherOption)
+                {
+                    <MudTextField @bind-Value="_releaseFeed" Label="Custom feed name" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Placeholder="e.g. Packages or MyFeed" />
+                }
+                <MudTextField @bind-Value="_releasePackageName" Label="Universal package name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_releaseVersion" Label="Version (e.g. 1.0.0)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Package: @(Package?.Name ?? "") — will be uploaded then release started. Requires Azure CLI (az) for upload.</MudAlert>
+                @if (_releaseUploading)
+                {
+                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mt-2" />
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">Extracting and uploading can take several minutes. Wait for it to finish; do not close this dialog.</MudAlert>
+                }
+            }
+            @if (!string.IsNullOrEmpty(_releaseError))
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" CloseIconClicked="@(() => _releaseError = "")">@_releaseError</MudAlert>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_releaseStep == 2)
+        {
+            <MudButton OnClick="@(() => { _releaseStep = 1; _releaseError = ""; })">Back</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       Disabled="@(_releaseUploading || string.IsNullOrWhiteSpace(_releaseSelectedAlias) || string.IsNullOrWhiteSpace(GetReleaseFeedEffective()) || string.IsNullOrWhiteSpace(_releasePackageName) || string.IsNullOrWhiteSpace(_releaseVersion))"
+                       OnClick="@UploadAndStartRelease">
+                @(_releaseUploading ? "Uploading and starting..." : "Upload and start release")
+            </MudButton>
+        }
+        <MudButton Disabled="@_releaseUploading" OnClick="@CloseReleaseDialog">Cancel</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@* B7: a created release is only a hand-off. Its outcome lives in Azure DevOps. *@
+<MudDialog @bind-Visible="_releaseResultOpen" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true })">
+    <TitleContent>
+        <MudText Typo="Typo.h5">Handed off to Azure DevOps</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-3">
+            The release was created and started in Azure DevOps. The portal cannot see whether it succeeds. Check the result there.
+        </MudText>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+            <MudLink Href="@_releaseResultUrl" Target="_blank" Typo="Typo.body2" Class="dp-release-url">@_releaseResultUrl</MudLink>
+            <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small"
+                           OnClick="@CopyReleaseUrl" aria-label="Copy release URL" title="Copy release URL" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Color="Color.Primary" OnClick="@(() => { _releaseResultOpen = false; })">Close</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Two-way: @bind-Visible. Controls the main Release Pipeline wizard dialog.</summary>
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>The package to hand off to the pipeline. Read live at upload time.</summary>
+    [Parameter] public Package? Package { get; set; }
+
+    private bool _wasVisible;
+
+    private int _releaseStep = 1;
+    private string _releaseOrg = "";
+    private string _releaseProject = "";
+    private string _releasePat = "";
+    private bool _hasSavedReleasePat;
+    private bool _showReleasePatField;
+    private string _savedReleasePatMasked = "";
+    private bool _releaseLoadingPipelines;
+    private string _releaseError = "";
+    private List<ReleaseDefinitionInfo> _releasePipelines = new();
+    private int? _releaseSelectedDefId;
+    private ReleaseDefinitionDetail? _releaseDefinitionDetail;
+    private string _releaseSelectedAlias = "";
+    private string _releaseFeed = "";
+    private string _releasePackageName = "";
+    private string _releaseVersion = "";
+    private bool _releaseUploading;
+    private List<string> _releaseFeedNames = new();
+    private string _releaseFeedFromList = "";
+    private const string ReleaseFeedOtherOption = "__Other__";
+    private IEnumerable<string> _releaseFeedSelectOptions => _releaseFeedNames.Concat(new[] { ReleaseFeedOtherOption });
+
+    private bool _releaseResultOpen;
+    private string _releaseResultUrl = "";
+
+    protected override void OnParametersSet()
+    {
+        // Initialize the wizard each time it is opened (false -> true).
+        if (Visible && !_wasVisible) ResetState();
+        _wasVisible = Visible;
+    }
+
+    private async Task OnVisibleChanged(bool visible)
+    {
+        Visible = visible;
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private void ResetState()
+    {
+        _releaseStep = 1;
+        _releaseOrg = SettingsSvc.AzureDevOpsOrganization ?? "";
+        _releaseProject = SettingsSvc.AzureDevOpsProject ?? "";
+        _releasePat = "";
+        _releaseError = "";
+        _releasePipelines.Clear();
+        _releaseSelectedDefId = null;
+        _releaseDefinitionDetail = null;
+        _releaseSelectedAlias = "";
+        _releaseFeedNames.Clear();
+        _releaseFeedFromList = ReleaseFeedOtherOption;
+        _releaseFeed = string.IsNullOrWhiteSpace(SettingsSvc.ReleasePipelineFeedName) ? "Packages" : SettingsSvc.ReleasePipelineFeedName;
+        _releasePackageName = Package?.Name ?? "";
+        _releaseVersion = $"1.0.{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        _hasSavedReleasePat = !string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted);
+        _showReleasePatField = false;
+        try
+        {
+            _savedReleasePatMasked = _hasSavedReleasePat ? SecretSvc.MaskSecret(SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted)) : "";
+        }
+        catch { _savedReleasePatMasked = "****"; }
+    }
+
+    private string? GetReleaseEffectivePat()
+    {
+        if (!string.IsNullOrWhiteSpace(_releasePat)) return _releasePat.Trim();
+        if (!_hasSavedReleasePat || string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted)) return null;
+        try { return SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted); }
+        catch { return null; }
+    }
+
+    private async Task LoadReleasePipelines()
+    {
+        var pat = GetReleaseEffectivePat();
+        if (string.IsNullOrEmpty(pat) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject))
+        {
+            _releaseError = "Enter Organization, Project, and PAT.";
+            return;
+        }
+        _releaseLoadingPipelines = true;
+        _releaseError = "";
+        StateHasChanged();
+        try
+        {
+            _releasePipelines = await ReleaseService.ListReleaseDefinitionsAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pat);
+            if (_releasePipelines.Count == 0) _releaseError = "No release pipelines found.";
+        }
+        catch (Exception ex)
+        {
+            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
+        }
+        finally
+        {
+            _releaseLoadingPipelines = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task SelectReleasePipeline(ReleaseDefinitionInfo pipeline)
+    {
+        var pat = GetReleaseEffectivePat();
+        if (string.IsNullOrEmpty(pat)) return;
+        _releaseSelectedDefId = pipeline.Id;
+        _releaseError = "";
+        try
+        {
+            _releaseDefinitionDetail = await ReleaseService.GetReleaseDefinitionAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pipeline.Id, pat);
+            if (_releaseDefinitionDetail == null || _releaseDefinitionDetail.Artifacts.Count == 0)
+            {
+                _releaseError = "Could not load pipeline details or no artifacts.";
+                return;
+            }
+            _releaseSelectedAlias = _releaseDefinitionDetail.Artifacts[0].Alias;
+            _releaseStep = 2;
+            await LoadReleaseFeedsAsync();
+        }
+        catch (Exception ex)
+        {
+            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
+        }
+        StateHasChanged();
+    }
+
+    private async Task LoadReleaseFeedsAsync()
+    {
+        var pat = GetReleaseEffectivePat();
+        if (string.IsNullOrEmpty(pat) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject))
+            return;
+        StateHasChanged();
+        try
+        {
+            var projectFeeds = await ReleaseService.GetFeedNamesAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pat);
+            var orgFeeds = await ReleaseService.GetFeedNamesOrgLevelAsync(_releaseOrg.Trim(), pat);
+            var combined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in projectFeeds) combined.Add(f);
+            foreach (var f in orgFeeds) combined.Add(f);
+            _releaseFeedNames = combined.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+            _releaseFeedFromList = _releaseFeedNames.Contains(_releaseFeed, StringComparer.OrdinalIgnoreCase)
+                ? _releaseFeedNames.First(f => string.Equals(f, _releaseFeed, StringComparison.OrdinalIgnoreCase))
+                : ReleaseFeedOtherOption;
+        }
+        catch
+        {
+            _releaseFeedNames = new List<string>();
+            _releaseFeedFromList = ReleaseFeedOtherOption;
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    private void SyncReleaseFeedFromSelect()
+    {
+        if (!string.IsNullOrEmpty(_releaseFeedFromList) && _releaseFeedFromList != ReleaseFeedOtherOption)
+            _releaseFeed = _releaseFeedFromList;
+    }
+
+    private string GetReleaseFeedEffective() => _releaseFeedFromList == ReleaseFeedOtherOption ? _releaseFeed : (_releaseFeedFromList ?? "");
+
+    private async Task UploadAndStartRelease()
+    {
+        var pat = GetReleaseEffectivePat();
+        var pkg = Package;
+        if (string.IsNullOrEmpty(pat) || _releaseDefinitionDetail == null || string.IsNullOrWhiteSpace(_releaseSelectedAlias) ||
+            string.IsNullOrWhiteSpace(GetReleaseFeedEffective()) || string.IsNullOrWhiteSpace(_releasePackageName) || string.IsNullOrWhiteSpace(_releaseVersion) ||
+            pkg == null || !File.Exists(pkg.StoredFilePath))
+        {
+            _releaseError = "Missing PAT, pipeline artifact, feed, package name, version, or package file.";
+            return;
+        }
+        _releaseUploading = true;
+        _releaseError = "";
+        StateHasChanged();
+        try
+        {
+            var feedName = GetReleaseFeedEffective().Trim();
+            var feedsExist = _releaseFeedNames.Contains(feedName, StringComparer.OrdinalIgnoreCase);
+            if (!feedsExist)
+            {
+                var createResult = await DialogService.ShowMessageBox(
+                    "Feed not found",
+                    $"Feed '{feedName}' does not exist in this project. Create it now?",
+                    yesText: "Create", cancelText: "Cancel");
+                if (createResult != true)
+                {
+                    _releaseError = "Feed not found. Create it in Azure DevOps Artifacts or choose another feed.";
+                    return;
+                }
+                var created = await ReleaseService.CreateFeedAsync(_releaseOrg.Trim(), _releaseProject.Trim(), feedName, pat);
+                if (!created)
+                {
+                    _releaseError = "Could not create feed. Check PAT has Packaging (Read, write) and try again.";
+                    return;
+                }
+                Snackbar.Add($"Feed '{feedName}' created.", Severity.Info);
+            }
+
+            var (uploadOk, version, uploadErr) = await ReleaseService.UploadUniversalPackageAsync(
+                _releaseOrg.Trim(), _releaseProject.Trim(), feedName, _releasePackageName.Trim(), _releaseVersion.Trim(),
+                pkg.StoredFilePath, pat);
+            if (!uploadOk)
+            {
+                _releaseError = uploadErr ?? "Upload failed.";
+                return;
+            }
+            var result = await ReleaseService.CreateReleaseAsync(
+                _releaseOrg.Trim(), _releaseProject.Trim(), _releaseDefinitionDetail.Id,
+                $"DeployPortal: {pkg.Name} v{version}",
+                new List<(string, string)> { (_releaseSelectedAlias, version!) },
+                pat);
+            if (result.IsSuccess && result.ReleaseUrl != null)
+            {
+                SettingsSvc.SaveReleasePipelineFeedName(feedName);
+
+                // Record in deployment history
+                await using var ctx = await DbFactory.CreateDbContextAsync();
+                // Placeholder environment for Release Pipeline records. Recreate it if someone deleted it,
+                // never fall back to a real environment's id. Match Name OR Url (Url is unique) so we
+                // reuse an existing row instead of hitting a unique-constraint error on insert — same
+                // rule as Program.cs startup reconciliation.
+                var releasePipelineEnv = await ctx.Environments.FirstOrDefaultAsync(
+                    e => e.Name == "Release Pipeline" || e.Url == "https://dev.azure.com");
+                if (releasePipelineEnv == null)
+                {
+                    // Inactive: this is a record-keeping placeholder, not a real PAC deploy target,
+                    // so it must not appear in the Deploy picker / active-environment list.
+                    releasePipelineEnv = new DeployPortal.Models.Environment { Name = "Release Pipeline", Url = "https://dev.azure.com", IsActive = false };
+                    ctx.Environments.Add(releasePipelineEnv);
+                    await ctx.SaveChangesAsync();
+                }
+                var deployment = new Deployment
+                {
+                    PackageId = pkg.Id,
+                    EnvironmentId = releasePipelineEnv.Id,
+                    Status = DeploymentStatus.HandedOff,
+                    QueuedAt = DateTime.UtcNow,
+                    StartedAt = DateTime.UtcNow,
+                    CompletedAt = DateTime.UtcNow,
+                    ReleaseUrl = result.ReleaseUrl,
+                    DevOpsTaskUrl = pkg.DevOpsTaskUrl
+                };
+                ctx.Deployments.Add(deployment);
+                await ctx.SaveChangesAsync();
+
+                // B7: the portal only knows the release was created; the outcome lives in Azure DevOps.
+                Snackbar.Add("Handed off to Azure DevOps. The outcome is tracked there.", Severity.Info);
+                _releaseResultUrl = result.ReleaseUrl;
+                await CloseReleaseDialog();
+                _releaseResultOpen = true;
+            }
+            else
+                _releaseError = result.ErrorMessage ?? "Failed to create release.";
+        }
+        catch (Exception ex)
+        {
+            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
+        }
+        finally
+        {
+            _releaseUploading = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task CloseReleaseDialog() => OnVisibleChanged(false);
+
+    private async Task CopyReleaseUrl()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _releaseResultUrl);
+            Snackbar.Add("Release URL copied.", Severity.Info);
+        }
+        catch { Snackbar.Add("Could not copy. Select the link and copy it manually.", Severity.Warning); }
+    }
+}

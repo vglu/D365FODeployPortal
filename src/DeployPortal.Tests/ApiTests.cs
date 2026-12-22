@@ -2,8 +2,13 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading.Channels;
+using DeployPortal.Data;
 using DeployPortal.Models.Api;
+using DeployPortal.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 
 namespace DeployPortal.Tests;
@@ -68,6 +73,41 @@ public class ApiTests
     {
         var response = await _client.GetAsync("/api/packages/99999");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    // V2-2: if queueing the deployment fails after the row is saved, the row must not be left Queued
+    // (startup recovery would re-queue and install it later). It must be marked Failed.
+    [Test]
+    public async Task PostDeployment_MarksRowFailed_WhenEnqueueThrows()
+    {
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        int packageId, envId;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var pkg = new DeployPortal.Models.Package { Name = "p", OriginalFileName = "p.zip", StoredFilePath = "p.zip", PackageType = "Unified" };
+            // Service-Principal env so the endpoint passes validation and reaches EnqueueAsync.
+            var env = new DeployPortal.Models.Environment { Name = "e", Url = "e.crm.dynamics.com", ApplicationId = "app", ClientSecretEncrypted = "enc" };
+            db.Packages.Add(pkg);
+            db.Environments.Add(env);
+            await db.SaveChangesAsync();
+            packageId = pkg.Id;
+            envId = env.Id;
+        }
+
+        // Force EnqueueAsync to throw: complete the shared channel the orchestrator reads from.
+        _factory.Services.GetRequiredService<Channel<DeploymentRequest>>().Writer.Complete();
+
+        var response = await _client.PostAsJsonAsync("/api/deployments",
+            new DeployRequestDto { PackageId = packageId, EnvironmentId = envId });
+
+        Assert.That((int)response.StatusCode, Is.EqualTo(500));
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var d = await db.Deployments.AsNoTracking().SingleAsync(x => x.PackageId == packageId && x.EnvironmentId == envId);
+            Assert.That(d.Status, Is.EqualTo(DeployPortal.Models.DeploymentStatus.Failed),
+                "an enqueue failure must leave the row Failed, never Queued");
+            Assert.That(d.ErrorMessage, Does.Contain("Could not queue"));
+        }
     }
 
     [Test]

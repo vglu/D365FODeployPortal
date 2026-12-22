@@ -1,0 +1,130 @@
+@* ============================================================
+   ConfirmDestructiveDialog — one confirmation surface for every
+   irreversible or high-impact action (delete package, delete
+   environment, remove model, delete logs, start a deployment).
+
+   Replaces ad-hoc IDialogService.ShowMessageBox calls so the
+   impact, the destructive-coloured confirm button and the
+   optional type-to-confirm guard look the same everywhere.
+
+   Call it with the static helper:
+
+       var ok = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+           title: "Delete package",
+           message: "This cannot be undone.",
+           impact: new[] { "Removes 'Contoso' (LCS, 412 MB)", "Deletes its stored file" },
+           confirmText: "Delete");
+
+   For a production deploy, pass typeToConfirm with the env name and
+   confirmColor: Color.Primary.
+   ============================================================ *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@TitleIcon" Color="@ConfirmColor" />
+            <MudText Typo="Typo.h6">@Title</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            @if (!string.IsNullOrWhiteSpace(Message))
+            {
+                <MudText Typo="Typo.body2">@Message</MudText>
+            }
+            @if (Impact is { Count: > 0 })
+            {
+                <MudList T="string" Dense="true" Class="py-0">
+                    @foreach (var line in Impact)
+                    {
+                        <MudListItem T="string" Icon="@Icons.Material.Filled.ChevronRight" Text="@line" />
+                    }
+                </MudList>
+            }
+            @if (!string.IsNullOrEmpty(TypeToConfirm))
+            {
+                <MudText Typo="Typo.body2">
+                    Type <strong>@TypeToConfirm</strong> to confirm.
+                </MudText>
+                <MudTextField @bind-Value="_typed" Immediate="true" Variant="Variant.Outlined"
+                              Label="Confirmation" Placeholder="@TypeToConfirm"
+                              aria-label="@($"Type {TypeToConfirm} to confirm")" />
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="@ConfirmColor" Variant="Variant.Filled"
+                   StartIcon="@ConfirmIcon"
+                   Disabled="@(!CanConfirm)"
+                   OnClick="Confirm">
+            @ConfirmText
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter] public string Title { get; set; } = "Confirm";
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public IReadOnlyList<string>? Impact { get; set; }
+    [Parameter] public string ConfirmText { get; set; } = "Delete";
+    [Parameter] public MudBlazor.Color ConfirmColor { get; set; } = MudBlazor.Color.Error;
+    [Parameter] public string? ConfirmIcon { get; set; }
+    /// <summary>When set, the confirm button stays disabled until the user types this exact text.</summary>
+    [Parameter] public string? TypeToConfirm { get; set; }
+
+    private string _typed = string.Empty;
+
+    private string TitleIcon => ConfirmColor == MudBlazor.Color.Error
+        ? Icons.Material.Filled.WarningAmber
+        : Icons.Material.Filled.HelpOutline;
+
+    private bool CanConfirm =>
+        string.IsNullOrEmpty(TypeToConfirm) ||
+        string.Equals(_typed.Trim(), TypeToConfirm.Trim(), StringComparison.Ordinal);
+
+    private void Cancel() => MudDialog.Cancel();
+    private void Confirm()
+    {
+        if (CanConfirm)
+            MudDialog.Close(DialogResult.Ok(true));
+    }
+
+    /// <summary>
+    /// Shows the dialog and returns true only if the user confirmed.
+    /// One line at the call site; no per-page DialogParameters boilerplate.
+    /// </summary>
+    public static async Task<bool> ShowAsync(
+        IDialogService dialogService,
+        string title,
+        string? message = null,
+        IReadOnlyList<string>? impact = null,
+        string confirmText = "Delete",
+        MudBlazor.Color confirmColor = MudBlazor.Color.Error,
+        string? confirmIcon = null,
+        string? typeToConfirm = null,
+        DialogOptions? options = null)
+    {
+        var parameters = new DialogParameters<ConfirmDestructiveDialog>
+        {
+            { x => x.Title, title },
+            { x => x.Message, message },
+            { x => x.Impact, impact },
+            { x => x.ConfirmText, confirmText },
+            { x => x.ConfirmColor, confirmColor },
+            { x => x.ConfirmIcon, confirmIcon },
+            { x => x.TypeToConfirm, typeToConfirm }
+        };
+        options ??= new DialogOptions
+        {
+            MaxWidth = MaxWidth.ExtraSmall,
+            FullWidth = true,
+            CloseOnEscapeKey = true
+        };
+        var dialog = await dialogService.ShowAsync<ConfirmDestructiveDialog>(title, parameters, options);
+        var result = await dialog.Result;
+        return result is { Canceled: false, Data: true };
+    }
+}

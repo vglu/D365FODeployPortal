@@ -10,4 +10,6 @@ public class EnvironmentExportDto
     public string ClientSecretEncrypted { get; set; } = string.Empty;
     public string? OrganizationFriendlyName { get; set; }
     public bool IsActive { get; set; } = true;
+    /// <summary>Risk tier. Carried through backup so a restore keeps the Prod deploy guard.</summary>
+    public EnvironmentType Type { get; set; } = EnvironmentType.Unknown;
 }

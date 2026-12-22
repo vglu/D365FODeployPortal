@@ -18,7 +18,7 @@ public class Package
     public long FileSizeBytes { get; set; }
 
     [Required, MaxLength(50)]
-    public string PackageType { get; set; } = "LCS"; // LCS, Merged, Unified
+    public string PackageType { get; set; } = PackageTypes.Lcs; // see PackageTypes
 
     public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
 

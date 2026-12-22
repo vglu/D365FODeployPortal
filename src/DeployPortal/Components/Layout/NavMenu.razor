@@ -29,18 +29,21 @@
         <MudNavLink Href="/settings" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Settings">
             Settings
         </MudNavLink>
+        <MudNavLink Href="/help" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Help">
+            Help
+        </MudNavLink>
     </MudNavMenu>
 
-    <div class="nav-menu-footer">
+    <div class="nav-menu-footer dp-nav-footer">
         <MudStack Spacing="1">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 <MudIcon Icon="@Icons.Material.Filled.Rocket" Size="Size.Small" Color="Color.Primary" />
-                <MudLink Href="@_productPageUrl" Target="_blank" Typo="Typo.caption" Color="Color.Default" Style="text-decoration:none; font-weight:600">
-                    Deploy Portal <span style="opacity:0.7">v@(_version)</span>
+                <MudLink Href="@_productPageUrl" Target="_blank" Typo="Typo.caption" Color="Color.Default" Class="dp-nav-footer-link">
+                    Deploy Portal <span class="dp-nav-footer-version">v@(_version)</span>
                 </MudLink>
             </MudStack>
             <MudText Typo="Typo.caption" Class="nav-menu-footer-by">
-                by <MudLink Href="@_companyUrl" Target="_blank" Typo="Typo.caption" Color="Color.Default" Style="text-decoration:none; font-weight:600">SIMS tech</MudLink>
+                by <MudLink Href="@_companyUrl" Target="_blank" Typo="Typo.caption" Color="Color.Default" Class="dp-nav-footer-link">SIMS tech</MudLink>
             </MudText>
         </MudStack>
     </div>

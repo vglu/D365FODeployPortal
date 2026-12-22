@@ -1,0 +1,180 @@
+@* Merge two or more packages of the same type into one.
+   Usage: <MergeDialog @bind-Visible="_mergeDialogVisible" SelectedPackages="_selectedForMerge" OnMerged="LoadData" />
+   Strategy/conflicts/name are computed from SelectedPackages when the dialog opens. On success it
+   raises OnMerged so the parent can reload its list. *@
+@inject MergeService MergeSvc
+@inject ISnackbar Snackbar
+
+<MudDialog Visible="@Visible" VisibleChanged="@OnVisibleChanged"
+           Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true })">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.MergeType" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Merge packages</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+      <div class="dp-merge-dialog">
+        @if (_mergeStrategy != null)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                @if (_mergeStrategy == "LCS")
+                {
+                    <span><strong>LCS merge</strong> — AOSService contents + HotfixInstallationInfo.xml will be combined</span>
+                }
+                else
+                {
+                    <span><strong>Unified merge</strong> — folder contents will be combined + ImportConfig.xml updated</span>
+                }
+            </MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">
+                <strong>Incompatible package types.</strong> Cannot merge LCS and Unified packages together.
+                Select packages of the same type.
+            </MudAlert>
+        }
+
+        @if (_mergeStrategy == "LCS" && _mergeConflicts.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                <strong>@_mergeConflicts.Count @(_mergeConflicts.Count == 1 ? "model" : "models")</strong> appear in more than one package with different versions. Choose what to keep in the merged package.
+            </MudAlert>
+            <MudText Typo="Typo.body2" Class="mb-2">Apply the same action to all:</MudText>
+            <MudSelect @bind-Value="_mergeConflictActionForAll" Label="For all conflicting models" Variant="Variant.Outlined" Dense="true" Class="dp-merge-conflict-select mb-3">
+                <MudSelectItem Value="@(-1)">Keep both (all variants)</MudSelectItem>
+                @for (var idx = 0; idx < _mergePackages.Count; idx++)
+                {
+                    var i = idx;
+                    <MudSelectItem Value="@i">Keep package @(i + 1) (@_mergePackages[i].Name)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudList T="LcsModelConflict" Dense="true" Class="dp-merge-conflicts-list mb-3">
+                @foreach (var c in _mergeConflicts)
+                {
+                    <MudListItem T="LcsModelConflict">
+                        <MudStack Spacing="1">
+                            <MudText Typo="Typo.body2"><strong>@c.ModuleName</strong></MudText>
+                            @foreach (var v in c.Variants)
+                            {
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                                    Package @(v.PackageIndex + 1): @string.Join(", ", v.FileNames) @(string.IsNullOrEmpty(v.Version) ? "" : $"({v.Version})")
+                                </MudText>
+                            }
+                        </MudStack>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+
+        <MudText Typo="Typo.body2">
+            Merging @_mergePackages.Count @(_mergePackages.Count == 1 ? "package" : "packages"):
+        </MudText>
+        <MudText Typo="Typo.caption" Class="mb-3 mud-text-secondary">
+            Packages are merged in upload order, oldest first.
+        </MudText>
+        <MudList T="string" Dense="true">
+            @for (var n = 0; n < _mergePackages.Count; n++)
+            {
+                var pkg = _mergePackages[n];
+                <MudListItem T="string" Icon="@Icons.Material.Filled.Inventory2" IconColor="Color.Primary">
+                    <strong>@(n + 1).</strong> @pkg.Name
+                    <PackageTypeChip Type="@pkg.PackageType" Class="ml-2" />
+                    <span class="mud-text-secondary ml-1">(@SizeDisplay.Format(pkg.FileSizeBytes))</span>
+                </MudListItem>
+            }
+        </MudList>
+        <MudTextField @bind-Value="_mergeName" Label="Merged package name" Variant="Variant.Outlined"
+                      Class="mt-4" Required="true" Immediate="true" />
+      </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@CloseAsync">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@ConfirmMerge"
+                   Disabled="@(string.IsNullOrWhiteSpace(_mergeName) || _merging || _mergeStrategy == null)"
+                   StartIcon="@Icons.Material.Filled.MergeType">
+            @if (_merging)
+            {
+                @("Merging...")
+            }
+            else if (_mergeStrategy != null)
+            {
+                @($"Merge ({_mergeStrategy})")
+            }
+            else
+            {
+                @("Merge")
+            }
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Two-way: @bind-Visible.</summary>
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>The packages selected for merge. Read when the dialog opens.</summary>
+    [Parameter] public IReadOnlyCollection<Package> SelectedPackages { get; set; } = Array.Empty<Package>();
+
+    /// <summary>Raised after a successful merge so the parent can reload its list.</summary>
+    [Parameter] public EventCallback OnMerged { get; set; }
+
+    private bool _wasVisible;
+    private string _mergeName = "";
+    private string? _mergeStrategy;
+    private List<Package> _mergePackages = new();
+    private List<LcsModelConflict> _mergeConflicts = new();
+    private int _mergeConflictActionForAll = -1;
+    private bool _merging;
+
+    protected override void OnParametersSet()
+    {
+        // Compute the merge plan each time the dialog is opened (false -> true).
+        if (Visible && !_wasVisible) Initialize();
+        _wasVisible = Visible;
+    }
+
+    private async Task OnVisibleChanged(bool visible)
+    {
+        Visible = visible;
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private Task CloseAsync() => OnVisibleChanged(false);
+
+    private void Initialize()
+    {
+        _mergePackages = SelectedPackages.OrderBy(p => p.UploadedAt).ToList();
+        _mergeStrategy = MergeService.DetectMergeStrategy(_mergePackages);
+        _mergeConflicts = MergeService.GetMergeConflicts(_mergePackages);
+        _mergeConflictActionForAll = -1;
+        _mergeName = $"Merged_{string.Join("_", _mergePackages.Select(p => p.Name.Replace(" ", "")))}";
+        if (_mergeName.Length > 100)
+            _mergeName = $"Merged_{DateTime.UtcNow:yyyyMMdd_HHmmss}";
+    }
+
+    private async Task ConfirmMerge()
+    {
+        if (string.IsNullOrWhiteSpace(_mergeName)) return;
+        List<LcsModelConflictResolution>? resolutions = null;
+        if (_mergeConflicts.Count > 0 && _mergeConflictActionForAll >= 0)
+        {
+            resolutions = _mergeConflicts
+                .Select(c => new LcsModelConflictResolution { ModuleName = c.ModuleName, KeepPackageIndex = _mergeConflictActionForAll })
+                .ToList();
+        }
+        _merging = true;
+        StateHasChanged();
+        try
+        {
+            await MergeSvc.MergePackagesAsync(_mergePackages, _mergeName.Trim(), null, resolutions);
+            Snackbar.Add("Packages merged.", Severity.Success);
+            await CloseAsync();
+            await OnMerged.InvokeAsync();
+        }
+        catch (Exception ex) { Snackbar.Add($"Merge failed: {ex.Message}", Severity.Error); }
+        finally { _merging = false; }
+    }
+}

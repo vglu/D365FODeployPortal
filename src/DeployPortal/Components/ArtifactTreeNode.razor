@@ -1,27 +1,32 @@
 @* Renders one node in artifact tree; for folders renders children recursively (up to 8 levels). *@
-<MudTreeViewItem T="string" Value="@_nodeKey" CanExpand="@(Node.IsFolder && Node.Children.Count > 0)" Expanded="_isExpanded" ExpandedChanged="@((bool v) => OnExpandedChanged(v))">
+<MudTreeViewItem T="string" Value="@_nodeKey" CanExpand="@(Node.IsFolder && Node.Children.Count > 0)" Expanded="IsExpanded" ExpandedChanged="@((bool v) => OnExpandedChanged(v))">
     <Content>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
             @if (Node.IsFolder && Node.Children.Count > 0)
             {
                 <span @onclick="@((_) => { })" @onclick:stopPropagation="true">
-                    <MudIconButton Icon="@(_isExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)"
+                    <MudIconButton Icon="@(IsExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)"
                                   Size="Size.Small" OnClick="@ToggleExpand"
-                                  title="@(_isExpanded ? "Collapse" : "Expand")" />
+                                  title="@(IsExpanded ? "Collapse" : "Expand")"
+                                  aria-label="@((IsExpanded ? "Collapse " : "Expand ") + Node.Name)"
+                                  aria-expanded="@(IsExpanded ? "true" : "false")" />
                 </span>
             }
             @if (Node.IsFolder)
             {
-                <MudIcon Icon="@(_isExpanded ? Icons.Material.Filled.FolderOpen : Icons.Material.Filled.Folder)" Size="Size.Small" Color="Color.Default" />
+                <MudIcon Icon="@(IsExpanded ? Icons.Material.Filled.FolderOpen : Icons.Material.Filled.Folder)" Size="Size.Small" Color="Color.Default" />
                 <MudCheckBox T="bool" Value="@SelectedKeys.Contains(_nodeKey)"
-                            ValueChanged="@(v => SelectionChanged.InvokeAsync((_nodeKey, v)))" />
-                <MudText Typo="Typo.body2">@Node.Name <MudChip T="string" Size="Size.Small" Class="dp-text-chip-meta">folder → zip</MudChip></MudText>
+                            ValueChanged="@(v => SelectionChanged.InvokeAsync((_nodeKey, v)))"
+                            aria-label="@($"Select folder {Node.Name} (downloaded as a zip)")" />
+                <MudText Typo="Typo.body2">@Node.Name <MudChip T="string" Size="Size.Small" Class="dp-text-chip-meta" title="Selecting a folder downloads it as a zip">folder → zip</MudChip></MudText>
+                <MudText Typo="Typo.caption" Color="Color.Default">Selecting a folder downloads it as a zip.</MudText>
             }
             else
             {
                 <MudIcon Icon="@Icons.Material.Filled.InsertDriveFile" Size="Size.Small" Color="Color.Default" />
                 <MudCheckBox T="bool" Value="@SelectedKeys.Contains(_nodeKey)"
-                            ValueChanged="@(v => SelectionChanged.InvokeAsync((_nodeKey, v)))" />
+                            ValueChanged="@(v => SelectionChanged.InvokeAsync((_nodeKey, v)))"
+                            aria-label="@($"Select {Node.Name}")" />
                 <MudText Typo="Typo.body2">@Node.Name</MudText>
             }
         </MudStack>
@@ -32,7 +37,8 @@
             @foreach (var child in Node.Children.OrderBy(c => c.IsFolder ? 0 : 1).ThenBy(c => c.Name))
             {
                 <ArtifactTreeNode ArtifactName="@ArtifactName" Node="child" SelectedKeys="SelectedKeys"
-                                  SelectionChanged="SelectionChanged" />
+                                  SelectionChanged="SelectionChanged"
+                                  ExpandedKeys="ExpandedKeys" ExpandedChanged="ExpandedChanged" />
             }
         }
     </ChildContent>
@@ -45,13 +51,30 @@
     [Parameter] public EventCallback<(string key, bool selected)> SelectionChanged { get; set; }
 
     private string _nodeKey => string.IsNullOrEmpty(Node.RelativePath) ? ArtifactName : $"{ArtifactName}|{Node.RelativePath}{(Node.IsFolder ? "/" : "")}";
+    /// <summary>Optional shared expansion state (keyed by node key). When null, expansion is kept locally.</summary>
+    [Parameter] public HashSet<string>? ExpandedKeys { get; set; }
+    [Parameter] public EventCallback ExpandedChanged { get; set; }
     private bool _isExpanded;
 
-    private void OnExpandedChanged(bool v) => _isExpanded = v;
+    private bool IsExpanded => ExpandedKeys != null ? ExpandedKeys.Contains(_nodeKey) : _isExpanded;
+
+    private async Task SetExpandedAsync(bool value)
+    {
+        if (IsExpanded == value) return;
+        if (ExpandedKeys != null)
+        {
+            if (value) ExpandedKeys.Add(_nodeKey); else ExpandedKeys.Remove(_nodeKey);
+            await ExpandedChanged.InvokeAsync();
+        }
+        else
+            _isExpanded = value;
+    }
+
+    private Task OnExpandedChanged(bool v) => SetExpandedAsync(v);
 
     private async Task ToggleExpand()
     {
-        _isExpanded = !_isExpanded;
+        await SetExpandedAsync(!IsExpanded);
         await InvokeAsync(StateHasChanged);
     }
 }

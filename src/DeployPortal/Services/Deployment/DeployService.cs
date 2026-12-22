@@ -5,9 +5,8 @@ using DeployPortal.Services.Deployment.Validation;
 namespace DeployPortal.Services.Deployment;
 
 /// <summary>
-/// Main orchestrator for D365FO package deployments.
-/// Coordinates authentication, validation (pre and post), and deployment using injected services.
-/// Follows Single Responsibility Principle — delegates specific tasks to specialized services.
+/// Deploys one Unified package to one environment: binds PAC, runs pre-deploy checks,
+/// runs <c>pac package deploy</c> and returns the verdict from <see cref="DeploymentOutcomeJudge"/>.
 /// </summary>
 public class DeployService : IDeployService
 {
@@ -34,48 +33,44 @@ public class DeployService : IDeployService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task DeployPackageAsync(
+    public async Task<DeploymentOutcome> DeployPackageAsync(
         Models.Environment environment,
         string unifiedPackageDir,
         string logFilePath,
         string isolatedAuthDir,
-        Action<string>? onLog = null)
+        Action<string>? onLog = null,
+        Func<Task<bool>>? onInstallStarting = null,
+        Action? onProcessStarted = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(unifiedPackageDir);
         ArgumentNullException.ThrowIfNull(logFilePath);
         ArgumentNullException.ThrowIfNull(isolatedAuthDir);
 
-        Directory.CreateDirectory(isolatedAuthDir);
         onLog?.Invoke($"[Isolation] Using dedicated PAC auth directory: {isolatedAuthDir}");
         _logger.LogInformation("Starting deployment to {Env} using isolated auth dir: {Dir}", environment.Name, isolatedAuthDir);
 
         string? deployZipPath = null;
         try
         {
-            // Exclusive bind window: auth create/select + who + FO probe must not overlap
-            // another deployment's auth (parallel long installs start after this releases).
-            using (await _authService.AcquireAuthBindGateAsync(onLog))
+            var packagePath = Path.Combine(unifiedPackageDir, "TemplatePackage.dll");
+            if (!File.Exists(packagePath))
+                throw new FileNotFoundException($"TemplatePackage.dll not found in {unifiedPackageDir}", packagePath);
+
+            var importConfigPath = Path.Combine(unifiedPackageDir, "PackageAssets", "ImportConfig.xml");
+            if (!File.Exists(importConfigPath))
             {
-                await _authService.AuthenticateAsync(environment, isolatedAuthDir, onLog);
+                throw new FileNotFoundException(
+                    "ImportConfig.xml not found next to TemplatePackage.dll. " +
+                    $"Looked for: {importConfigPath}",
+                    importConfigPath);
+            }
 
-                onLog?.Invoke("Verifying connection (pac auth who)...");
-                var whoOutput = await _authService.WhoAmIAsync(isolatedAuthDir);
-                onLog?.Invoke("Connection verified.");
-
-                var packagePath = Path.Combine(unifiedPackageDir, "TemplatePackage.dll");
-                if (!File.Exists(packagePath))
-                    throw new FileNotFoundException($"TemplatePackage.dll not found in {unifiedPackageDir}", packagePath);
-
-                var importConfigPath = Path.Combine(unifiedPackageDir, "PackageAssets", "ImportConfig.xml");
-                if (!File.Exists(importConfigPath))
-                {
-                    throw new FileNotFoundException(
-                        "ImportConfig.xml not found next to TemplatePackage.dll. " +
-                        $"Looked for: {importConfigPath}",
-                        importConfigPath);
-                }
-
+            // Exclusive bind window: auth + who + pre-deploy probes must not overlap another
+            // deployment's auth. Released before the long install so installs run in parallel.
+            using (var session = await _authService.BindAsync(environment, isolatedAuthDir, onLog))
+            {
                 // One zip for FO host probe + package deploy (DLL + PackageAssets stay together).
                 onLog?.Invoke("Packaging Unified folder for PAC (probe + deploy)...");
                 deployZipPath = UnifiedPackageZipBuilder.CreateZip(unifiedPackageDir);
@@ -88,46 +83,82 @@ public class DeployService : IDeployService
                     LogFilePath = logFilePath,
                     PackagePath = packagePath,
                     DeployZipPath = deployZipPath,
-                    PacAuthWhoOutput = whoOutput,
+                    PacAuthWhoOutput = session.WhoOutput,
                     VerifyOrganizationFriendlyName = _settings.VerifyOrganizationFriendlyNameOnDeploy,
-                    VerifyFoHostReadyOnDeploy = _settings.VerifyFoHostReadyOnDeploy
+                    VerifyFoHostReadyOnDeploy = _settings.VerifyFoHostReadyOnDeploy,
+                    FoHostReadyWaitMinutes = _settings.FoHostReadyWaitMinutes
                 };
 
-                await RunValidatorsAsync(context, DeploymentValidationPhase.PreDeploy, onLog);
-
-                // Re-select after probe so package deploy cannot pick up another profile.
-                await _authService.SelectProfileAsync(environment, isolatedAuthDir, onLog);
+                foreach (var validator in _validators)
+                {
+                    _logger.LogDebug("Running pre-deploy validator: {ValidatorType}", validator.GetType().Name);
+                    await validator.ValidateAsync(context, onLog, ct);
+                }
 
                 if (_settings.SimulateDeployment)
                 {
                     onLog?.Invoke("[SIMULATION] Deployment is disabled in Settings. Package deploy skipped. Auth and connection check completed successfully.");
                     onLog?.Invoke($"Deployment to {environment.Name} completed (simulated).");
                     _logger.LogInformation("Deployment simulated (SimulateDeployment = true)");
-                    return;
+                    return DeploymentOutcome.AsSimulated("Simulated: package deploy skipped (Settings → Simulate deployment).");
                 }
 
+                // Re-select right before deploy so package deploy cannot pick up another profile.
+                await session.ReleaseForDeployAsync();
                 onLog?.Invoke($"Starting deployment to {environment.Name}...");
             }
 
-            // Gate released: long FnO import may overlap other deployments' auth/bind windows.
-            var dllPath = Path.Combine(unifiedPackageDir, "TemplatePackage.dll");
-            await _deploymentService.DeployAsync(dllPath, logFilePath, isolatedAuthDir, onLog, deployZipPath);
-            onLog?.Invoke($"PAC package deploy finished for {environment.Name}.");
-
-            var postContext = new DeploymentContext
+            // E12: the real point of no return. Everything above (auth bind, pre-deploy checks) ran
+            // while the deployment was still cancellable. Let the caller flip it to Deploying now —
+            // and abort cleanly if the user cancelled during the bind window.
+            if (onInstallStarting != null && !await onInstallStarting())
             {
-                Environment = environment,
-                IsolatedAuthDir = isolatedAuthDir,
-                LogFilePath = logFilePath,
-                PackagePath = dllPath,
-                DeployZipPath = deployZipPath,
-                VerifyOrganizationFriendlyName = _settings.VerifyOrganizationFriendlyNameOnDeploy,
-                VerifyFoHostReadyOnDeploy = _settings.VerifyFoHostReadyOnDeploy
-            };
-            await RunValidatorsAsync(postContext, DeploymentValidationPhase.PostDeploy, onLog);
-            onLog?.Invoke("[Post-Deploy Validation] Confirmed: no failure markers; package targeted the expected environment.");
+                onLog?.Invoke("Deployment cancelled before installation started.");
+                return new DeploymentOutcome(
+                    Models.DeploymentStatus.Cancelled,
+                    "Cancelled by user before installation started.");
+            }
 
-            _logger.LogInformation("Deployment to {Env} completed successfully", environment.Name);
+            var deployTimeoutMinutes = _settings.DeployTimeoutMinutes;
+            TimeSpan? deployTimeout = deployTimeoutMinutes > 0 ? TimeSpan.FromMinutes(deployTimeoutMinutes) : null;
+
+            var pacResult = await _deploymentService.DeployAsync(packagePath, logFilePath, isolatedAuthDir, onLog, deployZipPath, onProcessStarted, deployTimeout);
+            onLog?.Invoke($"PAC package deploy finished for {environment.Name} (exit code {pacResult.ExitCode}).");
+
+            // A timed-out (killed) install is an unknown outcome, never a plain Failed: the package may
+            // still be installing on the environment. Short-circuit to NeedsReview before the Judge,
+            // which would otherwise read the kill's -1 exit code as Failed.
+            if (pacResult.TimedOut)
+            {
+                var timeoutMsg =
+                    $"pac package deploy exceeded the {deployTimeoutMinutes}-minute timeout and was terminated. " +
+                    "The install may still be in progress on the environment — check the package status there " +
+                    "before retrying. (Adjust the limit in Settings → Deploy timeout.)";
+                onLog?.Invoke($"[Outcome] NeedsReview: {timeoutMsg}");
+                _logger.LogWarning(
+                    "Deployment to {Env} timed out after {Minutes} min; judged NeedsReview.",
+                    environment.Name, deployTimeoutMinutes);
+                return new DeploymentOutcome(
+                    Models.DeploymentStatus.NeedsReview,
+                    timeoutMsg,
+                    LastLine(pacResult.StandardOutput));
+            }
+
+            var logFileText = await ReadLogFileAsync(logFilePath);
+            if (logFileText == null)
+                onLog?.Invoke($"[Outcome] Package Deployer log file not found: {logFilePath}. Judging from PAC output only.");
+
+            var outcome = DeploymentOutcomeJudge.Judge(
+                pacResult.ExitCode,
+                $"{pacResult.StandardOutput}\n{pacResult.StandardError}",
+                logFileText,
+                environment.Url);
+
+            onLog?.Invoke($"[Outcome] {outcome.Status}: {outcome.Summary}");
+            _logger.LogInformation(
+                "Deployment to {Env} judged {Status}: {Summary} Evidence: {Evidence}",
+                environment.Name, outcome.Status, outcome.Summary, outcome.Evidence);
+            return outcome;
         }
         finally
         {
@@ -144,31 +175,46 @@ public class DeployService : IDeployService
                 }
             }
 
-            onLog?.Invoke($"[Cleanup] Removing isolated PAC auth directory...");
+            onLog?.Invoke("[Cleanup] Removing isolated PAC auth directory...");
             _directoryManager.DeleteIsolatedDirectory(isolatedAuthDir);
             onLog?.Invoke($"[Cleanup] Removed isolated PAC auth directory: {isolatedAuthDir}");
         }
     }
 
-    private async Task RunValidatorsAsync(
-        DeploymentContext context,
-        DeploymentValidationPhase phase,
-        Action<string>? onLog)
+    /// <summary>Last non-empty, trimmed line of the given text (used as outcome evidence). Null if none.</summary>
+    private static string? LastLine(string? text) =>
+        text?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .LastOrDefault(l => l.Length > 0);
+
+    /// <summary>Reads the Package Deployer log, tolerating a writer that has not let go yet. Null if absent.</summary>
+    private async Task<string?> ReadLogFileAsync(string logFilePath)
     {
-        var applicableValidators = _validators
-            .Where(v => v.Phase == phase)
-            .ToList();
-
-        if (applicableValidators.Count == 0)
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            _logger.LogWarning("No {Phase} validators found", phase);
-            return;
+            try
+            {
+                if (!File.Exists(logFilePath))
+                    return null;
+                await using var stream = new FileStream(logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return await reader.ReadToEndAsync();
+            }
+            catch (IOException ex) when (attempt < 3)
+            {
+                _logger.LogDebug(ex, "Log file busy, retrying: {Path}", logFilePath);
+                await Task.Delay(1000);
+            }
+            catch (Exception ex)
+            {
+                // E11: any read failure (IOException after retries, UnauthorizedAccessException, etc.)
+                // must return null, not throw. A throw here would reach the orchestrator and be judged
+                // Failed; returning null lets the Judge treat "no readable log" as NeedsReview.
+                _logger.LogWarning(ex, "Could not read Package Deployer log: {Path}", logFilePath);
+                return null;
+            }
         }
 
-        foreach (var validator in applicableValidators)
-        {
-            _logger.LogDebug("Running {Phase} validator: {ValidatorType}", phase, validator.GetType().Name);
-            await validator.ValidateAsync(context, onLog);
-        }
+        return null;
     }
 }

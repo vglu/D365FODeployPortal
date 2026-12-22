@@ -32,78 +32,75 @@ public class PacAuthService : IPacAuthService
     }
 
     /// <inheritdoc />
-    public async Task<IDisposable> AcquireAuthBindGateAsync(Action<string>? onLog = null)
-    {
-        onLog?.Invoke("[Auth bind] Waiting for exclusive PAC auth/bind window...");
-        await AuthBindGate.WaitAsync();
-        onLog?.Invoke("[Auth bind] Exclusive PAC auth/bind window acquired.");
-        return new AuthBindGateReleaser(onLog);
-    }
-
-    public async Task AuthenticateAsync(
+    public async Task<PacAuthSession> BindAsync(
         Models.Environment environment,
         string isolatedAuthDir,
-        Action<string>? onLog = null)
+        Action<string>? onLog = null,
+        bool useAuthBindGate = true)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(isolatedAuthDir);
 
+        Directory.CreateDirectory(isolatedAuthDir);
         var envVars = new Dictionary<string, string>
         {
             ["PAC_AUTH_PROFILE_DIRECTORY"] = isolatedAuthDir
         };
-
-        if (environment.HasServicePrincipal)
-        {
-            await AuthenticateWithServicePrincipalAsync(environment, envVars, onLog);
-        }
-        else
-        {
-            await AuthenticateInteractivelyAsync(environment, envVars, onLog);
-        }
-
         var profileName = GetSafeProfileName(environment.Name);
-        await SelectAuthProfileAsync(profileName, envVars, onLog);
-    }
 
-    public async Task SelectProfileAsync(
-        Models.Environment environment,
-        string isolatedAuthDir,
-        Action<string>? onLog = null)
-    {
-        ArgumentNullException.ThrowIfNull(environment);
-        ArgumentNullException.ThrowIfNull(isolatedAuthDir);
-
-        var envVars = new Dictionary<string, string>
+        // V2-4: a UI "Test connection" runs with useAuthBindGate = false so a hung probe cannot hold the
+        // shared window and stall queued deployments. It is safe because this bind uses its own isolated
+        // PAC_AUTH_PROFILE_DIRECTORY and a unique profile name.
+        if (useAuthBindGate)
         {
-            ["PAC_AUTH_PROFILE_DIRECTORY"] = isolatedAuthDir
-        };
-        await SelectAuthProfileAsync(GetSafeProfileName(environment.Name), envVars, onLog);
+            onLog?.Invoke("[Auth bind] Waiting for exclusive PAC auth/bind window...");
+            await AuthBindGate.WaitAsync();
+            onLog?.Invoke("[Auth bind] Exclusive PAC auth/bind window acquired.");
+        }
+        var gate = new AuthBindGateReleaser(useAuthBindGate, onLog);
+        try
+        {
+            if (environment.HasServicePrincipal)
+                await AuthenticateWithServicePrincipalAsync(environment, envVars, onLog);
+            else
+                await AuthenticateInteractivelyAsync(environment, envVars, onLog);
+
+            await SelectAuthProfileAsync(profileName, envVars, onLog);
+
+            onLog?.Invoke("Verifying connection (pac auth who)...");
+            var whoOutput = await WhoAmIAsync(envVars);
+            onLog?.Invoke("Connection verified.");
+
+            return new PacAuthSession(
+                whoOutput,
+                () => SelectAuthProfileAsync(profileName, envVars, onLog),
+                gate);
+        }
+        catch
+        {
+            gate.Dispose();
+            throw;
+        }
     }
 
-    private sealed class AuthBindGateReleaser(Action<string>? onLog) : IDisposable
+    private sealed class AuthBindGateReleaser(bool acquired, Action<string>? onLog) : IDisposable
     {
         private int _disposed;
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            // Nothing to release when the gate was never taken (Test connection path).
+            if (!acquired) return;
             AuthBindGate.Release();
             onLog?.Invoke("[Auth bind] Exclusive PAC auth/bind window released (long deploy may run in parallel).");
         }
     }
 
-    public async Task<string> WhoAmIAsync(string isolatedAuthDir)
+    private async Task<string> WhoAmIAsync(Dictionary<string, string> envVars)
     {
-        ArgumentNullException.ThrowIfNull(isolatedAuthDir);
-
-        var envVars = new Dictionary<string, string>
-        {
-            ["PAC_AUTH_PROFILE_DIRECTORY"] = isolatedAuthDir
-        };
-
         var workingDir = GetWorkingDirectory();
-        var result = await _pacExecutor.ExecuteAsync("auth who", workingDir, envVars);
+        var result = await _pacExecutor.ExecuteAsync(new List<string> { "auth", "who" }, workingDir, envVars);
 
         if (!result.IsSuccess)
         {
@@ -132,14 +129,19 @@ public class PacAuthService : IPacAuthService
         var environmentUrl = (environment.Url ?? "").TrimEnd('/');
         // --name: isolated profile per environment so parallel deployments do not conflict (each run uses PAC_AUTH_PROFILE_DIRECTORY + named profile)
         var profileName = GetSafeProfileName(environment.Name);
-        var arguments =
-            $"auth create " +
-            $"--name \"{profileName}\" " +
-            $"--applicationId {environment.ApplicationId} " +
-            $"--clientSecret \"{clientSecret}\" " +
-            $"--tenant {environment.TenantId} " +
-            $"--environment {environmentUrl} " +
-            $"--accept-cleartext-caching";
+        // E13 (SECURITY): pass each token via ArgumentList. environment.Url/TenantId/ApplicationId
+        // and the client secret are user-entered; building a single command string let a value
+        // containing spaces or quotes inject extra PAC arguments.
+        var arguments = new List<string>
+        {
+            "auth", "create",
+            "--name", profileName,
+            "--applicationId", environment.ApplicationId ?? "",
+            "--clientSecret", clientSecret ?? "",
+            "--tenant", environment.TenantId ?? "",
+            "--environment", environmentUrl,
+            "--accept-cleartext-caching"
+        };
 
         var workingDir = GetWorkingDirectory();
         var result = await _pacExecutor.ExecuteAsync(
@@ -181,7 +183,15 @@ public class PacAuthService : IPacAuthService
 
         var environmentUrl = (environment.Url ?? "").TrimEnd('/');
         var profileName = GetSafeProfileName(environment.Name);
-        var arguments = $"auth create --name \"{profileName}\" --environment \"{environmentUrl}\" --deviceCode --accept-cleartext-caching";
+        // E13 (SECURITY): ArgumentList form — environmentUrl is user-entered.
+        var arguments = new List<string>
+        {
+            "auth", "create",
+            "--name", profileName,
+            "--environment", environmentUrl,
+            "--deviceCode",
+            "--accept-cleartext-caching"
+        };
         var workingDir = GetWorkingDirectory();
         
         var result = await _pacExecutor.ExecuteAsync(
@@ -218,7 +228,7 @@ public class PacAuthService : IPacAuthService
         onLog?.Invoke($"Selecting PAC auth profile: {profileName}");
         var workingDir = GetWorkingDirectory();
         var result = await _pacExecutor.ExecuteAsync(
-            $"auth select --name \"{profileName}\"",
+            new List<string> { "auth", "select", "--name", profileName },
             workingDir,
             envVars,
             onOutput: onLog,

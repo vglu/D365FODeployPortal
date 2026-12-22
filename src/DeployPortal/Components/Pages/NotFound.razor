@@ -1,0 +1,20 @@
+@page "/{*route:nonfile}"
+
+<PageTitle>Not found</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="mt-8">
+    <MudStack Spacing="3">
+        <MudText Typo="Typo.h4" HtmlTag="h1">Page not found</MudText>
+        <MudText Typo="Typo.body1">
+            The page you're looking for doesn't exist or has been moved.
+        </MudText>
+        <div>
+            <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary">Back to dashboard</MudButton>
+        </div>
+    </MudStack>
+</MudContainer>
+
+@code {
+    [Parameter]
+    public string? Route { get; set; }
+}

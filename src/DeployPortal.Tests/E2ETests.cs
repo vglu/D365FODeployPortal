@@ -174,7 +174,7 @@ public class E2ETests
         await _page!.GotoAsync($"{BaseUrl}/packages", new() { WaitUntil = WaitUntilState.NetworkIdle });
         await WaitForBlazor();
         var content = await _page.ContentAsync();
-        Assert.That(content, Does.Contain("Upload Package"), "Packages page should load");
+        Assert.That(content, Does.Contain("Upload package"), "Packages page should load");
 
         // Environments
         await _page.GotoAsync($"{BaseUrl}/environments", new() { WaitUntil = WaitUntilState.NetworkIdle });
@@ -201,7 +201,12 @@ public class E2ETests
         Assert.That(content, Does.Contain("Tool Status"), "Settings page should load");
         Assert.That(content, Does.Contain("External Tools"), "Settings page should show tool configuration");
         Assert.That(content, Does.Contain("Storage"), "Settings page should show storage settings");
-        Assert.That(content, Does.Contain("Deployment Info"), "Settings page should show deployment info");
+
+        // Help (Deployment Info + Getting Started moved here from Settings in wave 6)
+        await _page.GotoAsync($"{BaseUrl}/help", new() { WaitUntil = WaitUntilState.NetworkIdle });
+        await WaitForBlazor();
+        content = await _page.ContentAsync();
+        Assert.That(content, Does.Contain("Deployment Info"), "Help page should show deployment info");
     }
 
     [Test, Order(3)]
@@ -379,9 +384,9 @@ public class E2ETests
         await TakeScreenshot("06_deploy_page");
 
         var content = await _page.ContentAsync();
-        Assert.That(content, Does.Contain("Select Package"), "Deploy page should have package selection panel");
+        Assert.That(content, Does.Contain("Select package"), "Deploy page should have package selection panel");
         Assert.That(content, Does.Contain("Environments"), "Deploy page should have environment selection panel");
-        Assert.That(content, Does.Contain("Start Deploy"), "Deploy page should have deploy button");
+        Assert.That(content, Does.Contain("Start deployment"), "Deploy page should have deploy button");
     }
 
     [Test, Order(7)]

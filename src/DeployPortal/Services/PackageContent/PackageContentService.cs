@@ -33,18 +33,20 @@ public class PackageContentService : IPackageContentService
         try
         {
             var path = package.StoredFilePath;
-            var list = package.PackageType switch
+            // V2-5: normalize first so stored variants like "unified"/"LCS " match the canonical labels
+            // (the switch patterns are exact; the PackageTypes helpers are trim- and case-insensitive).
+            var list = PackageTypes.NormalizeRequested(package.PackageType) switch
             {
-                "LCS" or "Merged" => await GetModelsFromLcsPackageAsync(path),
-                "Unified" => await GetModelsFromUnifiedPackageAsync(path),
+                PackageTypes.Lcs or PackageTypes.Merged => await GetModelsFromLcsPackageAsync(path),
+                PackageTypes.Unified => await GetModelsFromUnifiedPackageAsync(path),
                 _ => new List<ModelInfo>()
             };
 
             // If type "Other" or list empty, try other format(s)
             if (list.Count == 0)
             {
-                var tryUnified = package.PackageType is not "Unified";
-                var tryLcs = package.PackageType is not "LCS" and not "Merged";
+                var tryUnified = !PackageTypes.IsUnified(package.PackageType);
+                var tryLcs = !PackageTypes.IsLcsLayout(package.PackageType);
                 if (tryUnified)
                     list = await GetModelsFromUnifiedPackageAsync(path);
                 if (list.Count == 0 && tryLcs)

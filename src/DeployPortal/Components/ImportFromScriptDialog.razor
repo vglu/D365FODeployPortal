@@ -1,0 +1,451 @@
+@inject EnvironmentService EnvService
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+@* Import from script output. Medium form dialog (UI-PATTERNS §1.3).
+   Parent contract: <ImportFromScriptDialog @bind-Visible=... Environments=... OnImported=... />.
+   State is reset every time the dialog goes from hidden to visible. *@
+<MudDialog Visible="@Visible" VisibleChanged="@SetVisibleAsync" Options="_options">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.ContentPaste" Color="Color.Info" />
+            <MudText Typo="Typo.h5" HtmlTag="h2">Import from script output</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <div class="dp-import">
+        @if (!_importParsed)
+        {
+            <MudText Typo="Typo.body2" Class="mb-3">
+                Paste the output of <code>Setup-ServicePrincipal.ps1</code> or the contents of
+                <code>ServicePrincipal_*.txt</code> file below. The parser will extract credentials and environment URLs.
+            </MudText>
+
+            <MudTextField @bind-Value="_importText" Label="Paste script output here"
+                          Variant="Variant.Outlined" Lines="10"
+                          Placeholder="Application (Client) ID:  xxxxxxxx-xxxx-...&#10;Directory (Tenant) ID:    xxxxxxxx-xxxx-...&#10;Client Secret:            xxxxxxxxxx...&#10;Environments (OK):        env1.crm.dynamics.com, env2.crm.dynamics.com"
+                          Class="mb-3 dp-font-mono dp-text-table-aux" />
+
+            <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                <MudFileUpload T="IBrowserFile" FilesChanged="@OnImportFileSelected" Accept=".txt,.log,.md">
+                    <ActivatorContent>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.FileOpen">
+                            Load from file
+                        </MudButton>
+                    </ActivatorContent>
+                </MudFileUpload>
+                <MudSpacer />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@ParseImportData"
+                           Disabled="@string.IsNullOrWhiteSpace(_importText)"
+                           StartIcon="@Icons.Material.Filled.AutoFixHigh">
+                    Parse
+                </MudButton>
+            </MudStack>
+        }
+        else if (_parsedData != null)
+        {
+            @* ===== PARSED DATA PREVIEW ===== *@
+            <MudText Typo="Typo.h6" Class="mb-3" Color="Color.Success">
+                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Class="mr-1" />
+                Data parsed successfully
+            </MudText>
+
+            <MudPaper Class="pa-3 mb-3 dp-import-tint" Elevation="0">
+                <MudSimpleTable Dense="true" Hover="false" Elevation="0" Class="dp-import-transparent">
+                    <tbody>
+                        @if (!string.IsNullOrEmpty(_parsedData.ServicePrincipalName))
+                        {
+                            <tr><td class="dp-import-key"><strong>Service principal</strong></td><td>@_parsedData.ServicePrincipalName</td></tr>
+                        }
+                        <tr>
+                            <td class="dp-import-key"><strong>Application ID</strong></td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(_parsedData.ApplicationId))
+                                {
+                                    <code>@_parsedData.ApplicationId</code>
+                                }
+                                else
+                                {
+                                    <MudText Color="Color.Error">Not found</MudText>
+                                }
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Tenant ID</strong></td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(_parsedData.TenantId))
+                                {
+                                    <code>@_parsedData.TenantId</code>
+                                }
+                                else
+                                {
+                                    <MudText Color="Color.Error">Not found</MudText>
+                                }
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Client secret</strong></td>
+                            <td>
+                                @if (_parsedData.HasSecret)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">Found</MudChip>
+                                }
+                                else
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Not found / masked</MudChip>
+                                }
+                            </td>
+                        </tr>
+                        @if (!string.IsNullOrEmpty(_parsedData.SecretExpiry))
+                        {
+                            <tr><td><strong>Secret expiry</strong></td><td>@_parsedData.SecretExpiry</td></tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </MudPaper>
+
+            @if (_parsedData.HasEnvironments)
+            {
+                <MudText Typo="Typo.body1" Class="mb-2">
+                    Environments (@_parsedData.Environments.Count found) — select which to create or update:
+                </MudText>
+
+                <MudPaper Class="pa-2 mb-3 dp-import-tint dp-import-envlist" Elevation="0">
+                    @foreach (var env in _parsedData.Environments)
+                    {
+                        var existing = Environments.Any(e => e.Url.Equals(env, StringComparison.OrdinalIgnoreCase));
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-1">
+                            @if (existing)
+                            {
+                                <MudCheckBox T="bool" Value="@_selectedUpdateEnvs.Contains(env)"
+                                             ValueChanged="@(v => ToggleImportEnvUpdate(env, v))"
+                                             Dense="true" Color="Color.Default" />
+                                <MudText Typo="Typo.body2">@env</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Text">exists</MudChip>
+                                @if (_selectedUpdateEnvs.Contains(env))
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Text">update credentials</MudChip>
+                                }
+                            }
+                            else
+                            {
+                                <MudCheckBox T="bool" Value="@_selectedImportEnvs.Contains(env)"
+                                             ValueChanged="@(v => ToggleImportEnv(env, v))"
+                                             Dense="true" Color="Color.Primary" />
+                                <MudText Typo="Typo.body2">@env</MudText>
+                            }
+                        </MudStack>
+                    }
+                </MudPaper>
+
+                <MudStack Row="true" Spacing="2" Class="mb-2">
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@SelectAllImportEnvs">Select all new</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@SelectAllImportEnvsUpdate">Select all existing (update)</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@DeselectAllImportEnvs">Deselect all</MudButton>
+                </MudStack>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                    No environment URLs detected. You can enter one manually below.
+                </MudAlert>
+                <MudTextField @bind-Value="_importManualUrl" Label="Environment URL"
+                              Placeholder="myenv.crm.dynamics.com" Variant="Variant.Outlined"
+                              Class="mb-3" />
+            }
+
+            @if (!_parsedData.HasSecret)
+            {
+                <MudTextField @bind-Value="_importManualSecret" Label="Client secret (enter manually)"
+                              InputType="InputType.Password" Variant="Variant.Outlined"
+                              HelperText="Secret was not found in the pasted text. Enter it manually."
+                              Class="mb-3" />
+            }
+
+            @if (_importCreating)
+            {
+                <MudProgressLinear Color="Color.Primary" Class="mt-3 mb-2" Indeterminate="@(_importProgressTotal == 0)"
+                                   Value="@(_importProgressTotal > 0 ? 100.0 * _importProgressCurrent / _importProgressTotal : 0)" />
+                <MudText Typo="Typo.body2" Class="mb-2">@_importProgressMessage</MudText>
+            }
+        }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        @if (_importParsed)
+        {
+            <MudButton OnClick="@(() => { _importParsed = false; })">Back</MudButton>
+        }
+        <MudButton OnClick="@CloseAsync">Cancel</MudButton>
+        @if (_importParsed && _parsedData != null && _parsedData.HasCredentials)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@CreateFromImport"
+                       Disabled="@(_importCreating || !CanApply)"
+                       StartIcon="@Icons.Material.Filled.Add">
+                @ApplyLabel()
+            </MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly DialogOptions _options = new() { MaxWidth = MaxWidth.Medium, FullWidth = true };
+
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Existing environments, used to tell "create" from "update credentials".</summary>
+    [Parameter] public IReadOnlyList<Models.Environment> Environments { get; set; } = Array.Empty<Models.Environment>();
+
+    /// <summary>Raised after at least one environment was created or updated (parent reloads its list).</summary>
+    [Parameter] public EventCallback OnImported { get; set; }
+
+    private bool _wasVisible;
+    private string _importText = "";
+    private bool _importParsed;
+    private CredentialParser.ParsedCredentials? _parsedData;
+    private readonly HashSet<string> _selectedImportEnvs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selectedUpdateEnvs = new(StringComparer.OrdinalIgnoreCase);
+    private string _importManualSecret = "";
+    private string _importManualUrl = "";
+    private bool _importCreating;
+    private string _importProgressMessage = "";
+    private int _importProgressCurrent;
+    private int _importProgressTotal;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !_wasVisible) ResetState();
+        _wasVisible = Visible;
+    }
+
+    private void ResetState()
+    {
+        _importText = "";
+        _importParsed = false;
+        _parsedData = null;
+        _selectedImportEnvs.Clear();
+        _selectedUpdateEnvs.Clear();
+        _importManualSecret = "";
+        _importManualUrl = "";
+        _importCreating = false;
+    }
+
+    private async Task SetVisibleAsync(bool visible)
+    {
+        Visible = visible;
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private Task CloseAsync() => SetVisibleAsync(false);
+
+    private bool ExistsAlready(string url) => Environments.Any(e => e.Url.Equals(url, StringComparison.OrdinalIgnoreCase));
+
+    private int CreateCount => _selectedImportEnvs.Count + (string.IsNullOrWhiteSpace(_importManualUrl) ? 0 : 1);
+    private bool HasCreate => _selectedImportEnvs.Count > 0 || !string.IsNullOrWhiteSpace(_importManualUrl);
+    private bool HasUpdate => _selectedUpdateEnvs.Count > 0;
+    private bool CanApply => HasCreate || HasUpdate;
+
+    private static string Count(int n) => n == 1 ? "1 environment" : $"{n} environments";
+
+    private string ApplyLabel()
+    {
+        if (_importCreating) return "Applying...";
+        if (HasCreate && HasUpdate) return $"Create {CreateCount}, Update {_selectedUpdateEnvs.Count}";
+        if (HasCreate) return $"Create {Count(CreateCount)}";
+        if (HasUpdate) return $"Update {Count(_selectedUpdateEnvs.Count)}";
+        return "Create or update";
+    }
+
+    private async Task OnImportFileSelected(IBrowserFile file)
+    {
+        if (file == null) return;
+        try
+        {
+            using var reader = new StreamReader(file.OpenReadStream(maxAllowedSize: 1024 * 1024));
+            _importText = await reader.ReadToEndAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Failed to read file: {ExceptionHelper.GetDisplayMessage(ex)}", Severity.Error);
+        }
+    }
+
+    private void ParseImportData()
+    {
+        _parsedData = CredentialParser.Parse(_importText);
+        _importParsed = true;
+
+        // Pre-select environments that don't already exist (do not pre-select existing for update)
+        _selectedImportEnvs.Clear();
+        _selectedUpdateEnvs.Clear();
+        if (_parsedData.HasEnvironments)
+        {
+            foreach (var env in _parsedData.Environments)
+            {
+                if (!ExistsAlready(env))
+                    _selectedImportEnvs.Add(env);
+            }
+        }
+    }
+
+    private void ToggleImportEnv(string url, bool selected)
+    {
+        if (selected) _selectedImportEnvs.Add(url);
+        else _selectedImportEnvs.Remove(url);
+    }
+
+    private void SelectAllImportEnvs()
+    {
+        if (_parsedData == null) return;
+        foreach (var env in _parsedData.Environments)
+        {
+            if (!ExistsAlready(env))
+                _selectedImportEnvs.Add(env);
+        }
+    }
+
+    private void ToggleImportEnvUpdate(string url, bool selected)
+    {
+        if (selected) _selectedUpdateEnvs.Add(url);
+        else _selectedUpdateEnvs.Remove(url);
+    }
+
+    private void SelectAllImportEnvsUpdate()
+    {
+        if (_parsedData == null) return;
+        foreach (var env in _parsedData.Environments)
+        {
+            if (ExistsAlready(env))
+                _selectedUpdateEnvs.Add(env);
+        }
+    }
+
+    private void DeselectAllImportEnvs()
+    {
+        _selectedImportEnvs.Clear();
+        _selectedUpdateEnvs.Clear();
+    }
+
+    private async Task CreateFromImport()
+    {
+        if (_parsedData == null || !_parsedData.HasCredentials) return;
+
+        var secret = _parsedData.HasSecret ? _parsedData.ClientSecret! : _importManualSecret;
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            Snackbar.Add("Client secret is required. Enter it manually.", Severity.Warning);
+            return;
+        }
+
+        var urlsToCreate = _selectedImportEnvs.ToList();
+        if (urlsToCreate.Count == 0 && !string.IsNullOrWhiteSpace(_importManualUrl))
+            urlsToCreate.Add(_importManualUrl.Trim());
+
+        var urlsToUpdate = _selectedUpdateEnvs.ToList();
+
+        if (urlsToCreate.Count == 0 && urlsToUpdate.Count == 0)
+        {
+            Snackbar.Add("Select at least one environment to create or update.", Severity.Warning);
+            return;
+        }
+
+        if (urlsToUpdate.Count > 0)
+        {
+            var overwrite = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+                "Overwrite existing credentials?",
+                $"Tenant ID, Application ID and Client secret of {Count(urlsToUpdate.Count)} will be replaced with the imported values.",
+                impact: urlsToUpdate.Take(8).Select(u => u).ToList(),
+                confirmText: "Overwrite", confirmColor: Color.Warning);
+            if (!overwrite) return;
+        }
+
+        _importCreating = true;
+        _importProgressTotal = urlsToCreate.Count + urlsToUpdate.Count;
+        _importProgressCurrent = 0;
+        _importProgressMessage = _importProgressTotal > 0 ? "Starting..." : "";
+        StateHasChanged();
+
+        var created = 0;
+        var updated = 0;
+
+        try
+        {
+            var idx = 0;
+            foreach (var url in urlsToCreate)
+            {
+                try
+                {
+                    _importProgressMessage = $"Creating environment ({idx + 1}/{_importProgressTotal})...";
+                    _importProgressCurrent = idx;
+                    StateHasChanged();
+
+                    var name = GenerateEnvName(url);
+                    await EnvService.CreateAsync(name, url, _parsedData.TenantId!, _parsedData.ApplicationId!, secret);
+                    created++;
+                }
+                catch (Exception ex)
+                {
+                    Snackbar.Add($"Failed to create '{url}': {ExceptionHelper.GetDisplayMessage(ex)}", Severity.Error);
+                }
+                idx++;
+            }
+
+            var updateStartIdx = urlsToCreate.Count;
+            idx = 0;
+            foreach (var url in urlsToUpdate)
+            {
+                var env = Environments.FirstOrDefault(e => e.Url.Equals(url, StringComparison.OrdinalIgnoreCase));
+                if (env == null) continue;
+                try
+                {
+                    var envNum = updateStartIdx + idx + 1;
+                    _importProgressMessage = $"Updating environment ({envNum}/{_importProgressTotal})...";
+                    _importProgressCurrent = updateStartIdx + idx;
+                    StateHasChanged();
+
+                    await EnvService.UpdateAsync(env.Id, env.Name, url, _parsedData.TenantId!, _parsedData.ApplicationId!, secret);
+                    updated++;
+                }
+                catch (Exception ex)
+                {
+                    Snackbar.Add($"Failed to update '{url}': {ExceptionHelper.GetDisplayMessage(ex)}", Severity.Error);
+                }
+                idx++;
+            }
+
+            if (created > 0 || updated > 0)
+            {
+                var msg = new List<string>();
+                if (created > 0) msg.Add($"{created} created");
+                if (updated > 0) msg.Add($"{updated} updated");
+                Snackbar.Add(string.Join(", ", msg) + ".", Severity.Success);
+                await SetVisibleAsync(false);
+                await OnImported.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _importCreating = false;
+            _importProgressMessage = "";
+            _importProgressCurrent = 0;
+            _importProgressTotal = 0;
+        }
+    }
+
+    private static string GenerateEnvName(string url)
+    {
+        // "cst-hfx-tst-01.crm.dynamics.com" -> "Cst-hfx-tst-01"
+        var parts = url.Split('.');
+        if (parts.Length > 0)
+        {
+            var name = parts[0];
+            return name.Length > 0
+                ? char.ToUpper(name[0]) + name[1..]
+                : url;
+        }
+        return url;
+    }
+}

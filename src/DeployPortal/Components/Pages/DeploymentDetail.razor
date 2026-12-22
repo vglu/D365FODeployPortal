@@ -3,6 +3,7 @@
 @using Microsoft.AspNetCore.Components.Web.Virtualization
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject NavigationManager Nav
+@inject DeployPortal.Services.DeploymentOrchestrator Orchestrator
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
@@ -10,46 +11,102 @@
 
 <PageTitle>Deployment #@Id</PageTitle>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2" Spacing="2">
-    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
-               OnClick="@(() => Nav.NavigateTo("/deployments"))">
+@* Polite status line for screen readers. Lives OUTSIDE the log pane on purpose:
+   it announces state changes (status, connection), not every log line. *@
+<div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">@_liveMessage</div>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Deployment #@Id</MudText>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2" Spacing="2" Wrap="Wrap.Wrap">
+    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/deployments">
         Back to History
     </MudButton>
-    @if (_deployment != null && (_deployment.Status == DeploymentStatus.Queued || _deployment.Status == DeploymentStatus.Converting || _deployment.Status == DeploymentStatus.Deploying || _deployment.Status == DeploymentStatus.Merging))
+    @if (_deployment != null && DeploymentStatusRules.IsActive(_deployment.Status))
     {
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Cancel"
-                   OnClick="@CancelDeployment">
-            Cancel deployment
-        </MudButton>
+        var canCancel = DeploymentStatusRules.CanCancel(_deployment.Status);
+        <MudTooltip Text="Installation has started and cannot be cancelled" Disabled="@canCancel">
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Cancel"
+                       Disabled="@(!canCancel)" OnClick="@CancelDeployment">
+                Cancel deployment
+            </MudButton>
+        </MudTooltip>
+    }
+    <MudSpacer />
+    @if (_connState == LiveState.Reconnecting)
+    {
+        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined"
+                 Icon="@Icons.Material.Filled.SyncProblem">Reconnecting…</MudChip>
+    }
+    else if (_connState == LiveState.Disconnected)
+    {
+        <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined"
+                 Icon="@Icons.Material.Filled.CloudOff">Live updates stopped</MudChip>
+        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@RetryConnect">Retry</MudButton>
     }
 </MudStack>
 
-@if (_deployment != null)
+@if (_loaded && _deployment == null && _loadError != null)
 {
-    @* W1.4 (EPIC-UI-OVERLAP-FIX): grid was previously a single
-       MudItem md="6" leaving the right half empty — looked like the
-       page hadn't finished loading. Now: info table on the left,
-       summary card on the right (status + duration prominently),
-       so both halves carry weight. On md and below they stack. *@
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mt-2">
+        Could not load deployment #@Id: @_loadError
+        <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" Class="ml-2"
+                   OnClick="@RetryLoad">Retry</MudButton>
+    </MudAlert>
+}
+else if (_loaded && _deployment == null)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">
+        Deployment #@Id not found. It may have been deleted.
+        <MudLink Href="/deployments" Class="ml-2">Back to History</MudLink>
+    </MudAlert>
+}
+else if (_deployment != null)
+{
+    @switch (_deployment.Status)
+    {
+        case DeploymentStatus.NeedsReview:
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Class="mb-3">
+                <MudText Typo="Typo.body1"><strong>Needs review.</strong> @DeploymentStatusDisplay.Hint(_deployment.Status).</MudText>
+                @if (!string.IsNullOrWhiteSpace(_deployment.ErrorMessage))
+                {
+                    <MudText Typo="Typo.body2" Class="mt-1">Why: @_deployment.ErrorMessage</MudText>
+                }
+                <MudText Typo="Typo.body2" Class="mt-1">
+                    Next step: verify the package status in the environment, then redeploy if it was not installed.
+                </MudText>
+            </MudAlert>
+            break;
+        case DeploymentStatus.Cancelled:
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-3">
+                <strong>Cancelled.</strong> @DeploymentStatusDisplay.Hint(_deployment.Status). The package was not installed.
+            </MudAlert>
+            break;
+        case DeploymentStatus.Failed:
+            <MudAlert Severity="Severity.Error" Variant="Variant.Filled" Class="mb-3">
+                <strong>Failed.</strong> @DeploymentStatusDisplay.Hint(_deployment.Status)
+                @if (!string.IsNullOrWhiteSpace(_deployment.ErrorMessage))
+                {
+                    <MudText Typo="Typo.body2" Class="mt-1">@_deployment.ErrorMessage</MudText>
+                }
+            </MudAlert>
+            break;
+    }
+
     <MudGrid Spacing="3">
         <MudItem xs="12" md="7">
             <MudPaper Class="pa-4 h-100" Elevation="2">
-                <MudText Typo="Typo.h5" Class="mb-3">Deployment #@_deployment.Id</MudText>
+                <MudText Typo="Typo.h5" HtmlTag="h2" Class="mb-3">Details</MudText>
                 <MudSimpleTable Dense="true">
                     <tbody>
                         <tr><td><strong>Package</strong></td><td>@_deployment.Package.Name</td></tr>
                         <tr><td><strong>Environment</strong></td><td>@_deployment.Environment.Name (@_deployment.Environment.Url)</td></tr>
                         <tr>
                             <td><strong>Status</strong></td>
-                            <td>
-                                <MudChip T="string" Color="@GetStatusColor(_deployment.Status)">
-                                    @_deployment.Status
-                                </MudChip>
-                            </td>
+                            <td><StatusChip Status="@_deployment.Status" /></td>
                         </tr>
-                        <tr><td><strong>Queued</strong></td><td>@_deployment.QueuedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td></tr>
-                        <tr><td><strong>Started</strong></td><td>@(_deployment.StartedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "-")</td></tr>
-                        <tr><td><strong>Completed</strong></td><td>@(_deployment.CompletedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "-")</td></tr>
+                        <tr><td><strong>Queued</strong></td><td>@TimeValue(_deployment.QueuedAt)</td></tr>
+                        <tr><td><strong>Started</strong></td><td>@TimeValue(_deployment.StartedAt)</td></tr>
+                        <tr><td><strong>Completed</strong></td><td>@TimeValue(_deployment.CompletedAt)</td></tr>
                         <tr>
                             <td><strong>Duration</strong></td>
                             <td>@GetDuration(_deployment)</td>
@@ -79,17 +136,12 @@
 
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-4 h-100" Elevation="2">
-                <MudText Typo="Typo.h5" Class="mb-3">Summary</MudText>
+                <MudText Typo="Typo.h5" HtmlTag="h2" Class="mb-3">Summary</MudText>
                 <MudStack Spacing="3">
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                        <MudIcon Icon="@GetStatusIcon(_deployment.Status)"
-                                 Color="@GetStatusColor(_deployment.Status)"
-                                 Size="Size.Large" />
-                        <div>
-                            <MudText Typo="Typo.h6">@_deployment.Status</MudText>
-                            <MudText Typo="Typo.caption" Color="Color.Default">@GetStatusHint(_deployment.Status)</MudText>
-                        </div>
-                    </MudStack>
+                    <div>
+                        <StatusChip Status="@_deployment.Status" Size="Size.Medium" ShowTooltip="false" />
+                        <MudText Typo="Typo.caption" Color="Color.Default" Class="d-block mt-1">@DeploymentStatusDisplay.Hint(_deployment.Status)</MudText>
+                    </div>
 
                     <MudDivider />
 
@@ -120,39 +172,56 @@
         </MudItem>
     </MudGrid>
 
-    @* W2.1 (EPIC-UI-OVERLAP-FIX): log pane is now virtualized via
-       <Virtualize>. ItemSize=22 matches single-line monospace at
-       0.85rem with 1px vertical padding (see .log-line in app.css).
-       Long messages still wrap via white-space:pre-wrap and overflow
-       below; Virtualize tolerates per-row variance.
-       Auto-scroll: a JS helper scrolls _logPane to the bottom after
-       each new log row, but only if the toggle is on AND the user
-       hasn't manually scrolled away. *@
     <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4 mb-2" Spacing="2">
-        <MudText Typo="Typo.h5">Deployment Log</MudText>
-        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
-            @_logs.Count entries
-        </MudChip>
+        <MudText Typo="Typo.h5" HtmlTag="h2">Deployment Log</MudText>
+        <MudTooltip Text="@($"{_logs.Count} entries in total")">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                @FilteredLogs.Count entries
+            </MudChip>
+        </MudTooltip>
+        <MudText Typo="Typo.caption" Color="Color.Default">times in UTC</MudText>
         <MudSpacer />
-        <MudSwitch T="bool" @bind-Value="_autoScroll" Color="Color.Primary" Size="Size.Small">
+        @* Filters the Level column explicitly (not a free-text search). *@
+        <div class="level-filter">
+            <MudSelect T="string" Label="Level" Dense="true" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Value="_levelFilter" ValueChanged="OnLevelFilterChanged">
+                <MudSelectItem T="string" Value="@LevelAll">All</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Info")">Info</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Warning")">Warning</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Error")">Error</MudSelectItem>
+            </MudSelect>
+        </div>
+        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.ContentCopy"
+                   Disabled="@(FilteredLogs.Count == 0)" OnClick="@CopyLog">Copy log</MudButton>
+        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.Download"
+                   Disabled="@(FilteredLogs.Count == 0)" OnClick="@DownloadLog">Download .log</MudButton>
+        @if (!_autoScroll)
+        {
+            <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.KeyboardDoubleArrowDown"
+                       OnClick="@JumpToLatest">Jump to latest</MudButton>
+        }
+        <MudSwitch T="bool" Value="_autoScroll" ValueChanged="OnAutoScrollChanged" Color="Color.Primary" Size="Size.Small">
             Auto-scroll
         </MudSwitch>
     </MudStack>
-    @* Plain <div> instead of MudPaper because MudPaper does not
-       expose its ElementReference; we need the ref for JS-driven
-       auto-scroll. .code-surface already provides border + bg via
-       --mud-palette-* tokens. *@
-    <div class="code-surface pa-3" @ref="_logPaneRef"
-         style="max-height: clamp(320px, calc(100vh - 480px), 720px); overflow-y: auto;">
+    @* Plain <div> (MudPaper has no ElementReference) so JS can follow the tail.
+       role="log" + aria-live="off": the pane is navigable and readable but does not
+       announce every line; announcements come from the status line at the top. *@
+    <div class="code-surface pa-3 log-pane" @ref="_logPaneRef"
+         role="log" aria-label="Deployment log" aria-live="off" tabindex="0">
         @if (!_logs.Any())
         {
             <div class="log-ts">No log entries yet. Waiting...</div>
         }
+        else if (FilteredLogs.Count == 0)
+        {
+            <div class="log-ts">No @_levelFilter.ToLowerInvariant() entries in the log.</div>
+        }
         else
         {
-            <Virtualize Items="_logs" Context="log" ItemSize="22" OverscanCount="20">
+            <Virtualize Items="FilteredLogs" Context="log" ItemSize="22" OverscanCount="20">
                 <div class="log-line @(log.Level == "Error" ? "log-error" : log.Level == "Warning" ? "log-warning" : "")">
-                    <span class="log-ts">@log.Timestamp.ToLocalTime().ToString("HH:mm:ss")</span>
+                    <span class="log-ts">@FormatLogTime(log.Timestamp)</span>
                     <span class="log-tag">[@log.Level]</span>
                     @log.Message
                 </div>
@@ -162,10 +231,12 @@
 }
 else
 {
-    <MudProgressCircular Indeterminate="true" />
+    <MudProgressCircular Indeterminate="true" aria-label="Loading deployment" />
 }
 
 @code {
+    private enum LiveState { Connecting, Connected, Reconnecting, Disconnected }
+
     [Parameter] public int Id { get; set; }
 
     private Deployment? _deployment;
@@ -174,119 +245,367 @@ else
     private bool _autoScroll = true;
     private ElementReference _logPaneRef;
     private bool _newLogPending;
+    private bool _loaded;
+    private bool _disposed;
+    private bool _jsReady;
+    private LiveState _connState = LiveState.Connecting;
+    private string _liveMessage = "";
+    private DotNetObjectReference<DeploymentDetail>? _selfRef;
+
+    private const string LevelAll = "All";
+    private string _levelFilter = LevelAll;
+    private string? _loadError;
+
+    // Cache for FilteredLogs: rebuilt only when the list, its length or the filter changes.
+    private List<DeploymentLog>? _filteredCache;
+    private List<DeploymentLog>? _filteredSource;
+    private int _filteredCount = -1;
+    private string _filteredLevel = LevelAll;
+
+    /// <summary>The log rows matching the Level filter. Copy/Download and the entry chip use this same view.</summary>
+    private List<DeploymentLog> FilteredLogs
+    {
+        get
+        {
+            if (_levelFilter == LevelAll) return _logs;
+            if (_filteredCache == null || !ReferenceEquals(_filteredSource, _logs)
+                || _filteredCount != _logs.Count || _filteredLevel != _levelFilter)
+            {
+                _filteredCache = _logs.Where(l => l.Level == _levelFilter).ToList();
+                _filteredSource = _logs;
+                _filteredCount = _logs.Count;
+                _filteredLevel = _levelFilter;
+            }
+            return _filteredCache;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadData();
-        await ConnectToHub();
+        await TryLoadAllAsync();
     }
 
-    private async Task LoadData()
+    private async Task TryLoadAllAsync()
+    {
+        _loadError = null;
+        try
+        {
+            await LoadDeploymentAsync();
+            await LoadLogsAsync();
+        }
+        catch (Exception ex)
+        {
+            _deployment = null;
+            _loadError = ex.Message;
+        }
+        _loaded = true;
+    }
+
+    private async Task RetryLoad()
+    {
+        await TryLoadAllAsync();
+        if (_deployment != null)
+        {
+            // Hub/JS setup normally happens on first render, which already ran without a deployment.
+            try
+            {
+                await ConnectToHub();
+                await LoadLogsAsync();
+            }
+            catch { /* live updates are optional; data is loaded */ }
+        }
+    }
+
+    private Task OnLevelFilterChanged(string value)
+    {
+        _levelFilter = value ?? LevelAll;
+        _newLogPending = true; // keep following the tail of the filtered list
+        return Task.CompletedTask;
+    }
+
+    // Plain text of the FILTERED view (what is on screen), UTC: "HH:mm:ss [Level] message".
+    private string BuildLogText() =>
+        string.Join("\n", FilteredLogs.Select(l => $"{FormatLogTime(l.Timestamp)} [{l.Level}] {l.Message}"));
+
+    private async Task CopyLog()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("copyToClipboard", BuildLogText());
+            Snackbar.Add("Log copied", Severity.Success);
+        }
+        catch (Exception ex) when (ex is JSException || ex is JSDisconnectedException)
+        {
+            Snackbar.Add("Could not copy the log", Severity.Error);
+        }
+    }
+
+    private async Task DownloadLog()
+    {
+        try { await JS.InvokeVoidAsync("deployPortalLog.downloadText", $"deployment-{Id}.log", BuildLogText()); }
+        catch (Exception ex) when (ex is JSException || ex is JSDisconnectedException)
+        {
+            Snackbar.Add("Could not download the log", Severity.Error);
+        }
+    }
+
+    // Hub connection is opened after the first render (not during prerender) so a
+    // throw-away prerender instance never holds a connection or group membership.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed) return;
+        try
+        {
+            if (firstRender && _deployment != null)
+            {
+                await ConnectToHub();
+                // Rows written between the first DB read and joining the group would be lost; merge them in.
+                await LoadLogsAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+
+            if (_deployment != null && !_jsReady)
+            {
+                _jsReady = true;
+                _selfRef ??= DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("deployPortalLog.init", _logPaneRef, _selfRef, _autoScroll);
+            }
+
+            if (_newLogPending)
+            {
+                _newLogPending = false;
+                await JS.InvokeVoidAsync("deployPortalLog.onRowsAppended", _logPaneRef);
+            }
+        }
+        catch (JSDisconnectedException) { /* circuit closed during teardown */ }
+        catch (TaskCanceledException) { /* component disposed mid-call */ }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task LoadDeploymentAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         _deployment = await db.Deployments
             .Include(d => d.Package)
             .Include(d => d.Environment)
+            .AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == Id);
-
-        _logs = await db.DeploymentLogs
-            .Where(l => l.DeploymentId == Id)
-            .OrderBy(l => l.Timestamp)
-            .ToListAsync();
     }
+
+    /// <summary>
+    /// Reads persisted log rows and merges them with rows already received live.
+    /// Live rows (Id == 0) that the database already has are dropped (matched by
+    /// second + level + message, counted so identical repeated lines survive).
+    /// Must run on the render thread (callers use InvokeAsync from hub callbacks).
+    /// </summary>
+    private async Task LoadLogsAsync()
+    {
+        List<DeploymentLog> rows;
+        await using (var db = await DbFactory.CreateDbContextAsync())
+        {
+            rows = await db.DeploymentLogs
+                .AsNoTracking()
+                .Where(l => l.DeploymentId == Id)
+                .OrderBy(l => l.Timestamp)
+                .ToListAsync();
+        }
+        foreach (var r in rows) r.Timestamp = DateTime.SpecifyKind(r.Timestamp, DateTimeKind.Utc);
+
+        var counts = new Dictionary<string, int>();
+        foreach (var r in rows)
+            counts[LogKey(r)] = counts.GetValueOrDefault(LogKey(r)) + 1;
+
+        var extras = new List<DeploymentLog>();
+        foreach (var live in _logs.Where(l => l.Id == 0))
+        {
+            var key = LogKey(live);
+            if (counts.TryGetValue(key, out var c) && c > 0) counts[key] = c - 1;
+            else extras.Add(live);
+        }
+
+        if (extras.Count > 0) rows.AddRange(extras.OrderBy(e => e.Timestamp));
+        _logs = rows;
+        _newLogPending = true;
+    }
+
+    private static string LogKey(DeploymentLog l) =>
+        $"{l.Timestamp.ToUniversalTime():yyyyMMddHHmmss}|{l.Level}|{l.Message}";
 
     private async Task ConnectToHub()
     {
-        _hubConnection = new HubConnectionBuilder()
+        if (_hubConnection != null)
+        {
+            try { await _hubConnection.DisposeAsync(); } catch { }
+            _hubConnection = null;
+        }
+
+        _connState = LiveState.Connecting;
+        var connection = new HubConnectionBuilder()
             .WithUrl(Nav.ToAbsoluteUri("/hubs/deploylog"))
             .WithAutomaticReconnect()
             .Build();
+        _hubConnection = connection;
 
-        _hubConnection.On<string, string, string>("ReceiveLog", (time, level, message) =>
-        {
-            _logs.Add(new DeploymentLog
+        // Hub callbacks run on a SignalR thread: every state mutation goes through InvokeAsync.
+        connection.On<string, string, string>("ReceiveLog", (time, level, message) =>
+            SafeInvokeAsync(() =>
             {
-                Timestamp = DateTime.TryParse(time, out var t) ? t : DateTime.UtcNow,
-                Level = level,
-                Message = message
-            });
-            // W2.1: flag a new log; OnAfterRenderAsync will pump the
-            // JS auto-scroll AFTER Virtualize has laid out the new row.
-            _newLogPending = true;
-            InvokeAsync(StateHasChanged);
-        });
+                _logs.Add(new DeploymentLog
+                {
+                    DeploymentId = Id,
+                    Timestamp = ParseWireTimestamp(time),
+                    Level = level,
+                    Message = message
+                });
+                _newLogPending = true;
+                StateHasChanged();
+                return Task.CompletedTask;
+            }));
 
-        _hubConnection.On<string>("StatusChanged", async (status) =>
+        connection.On<string>("StatusChanged", status =>
+            SafeInvokeAsync(async () =>
+            {
+                // Only the deployment row: live-appended log rows must not be discarded.
+                await LoadDeploymentAsync();
+                if (_deployment != null)
+                    _liveMessage = $"Deployment #{Id} status: {DeploymentStatusDisplay.Label(_deployment.Status)}";
+                StateHasChanged();
+            }));
+
+        connection.Reconnecting += _ => SafeInvokeAsync(() =>
         {
-            await LoadData();
-            await InvokeAsync(StateHasChanged);
+            _connState = LiveState.Reconnecting;
+            _liveMessage = "Live updates interrupted. Reconnecting.";
+            StateHasChanged();
+            return Task.CompletedTask;
         });
 
-        await _hubConnection.StartAsync();
-        await _hubConnection.InvokeAsync("JoinDeploymentGroup", Id);
+        connection.Reconnected += _ => SafeInvokeAsync(async () =>
+        {
+            // New connection id => the server forgot our group. Re-join, then catch up on what we missed.
+            try
+            {
+                await connection.InvokeAsync("JoinDeploymentGroup", Id);
+                _connState = LiveState.Connected;
+                _liveMessage = "Live updates restored.";
+            }
+            catch
+            {
+                _connState = LiveState.Disconnected;
+                _liveMessage = "Live updates stopped.";
+            }
+            try
+            {
+                await LoadDeploymentAsync();
+                await LoadLogsAsync();
+            }
+            catch (Exception)
+            {
+                // Transient DB error after reconnect: don't leave a silent stale "Connected".
+                _connState = LiveState.Disconnected;
+                _liveMessage = "Data may be stale. Use Retry to reload.";
+                Snackbar.Add("Could not refresh deployment data after reconnecting. Data may be stale — use Retry to reload.", Severity.Warning);
+            }
+            StateHasChanged();
+        });
+
+        connection.Closed += _ => SafeInvokeAsync(() =>
+        {
+            _connState = LiveState.Disconnected;
+            _liveMessage = "Live updates stopped. Use Retry to reconnect.";
+            StateHasChanged();
+            return Task.CompletedTask;
+        });
+
+        try
+        {
+            await connection.StartAsync();
+            await connection.InvokeAsync("JoinDeploymentGroup", Id);
+            _connState = LiveState.Connected;
+        }
+        catch
+        {
+            // A failed start must not break the page: the data is already loaded from the database.
+            _connState = LiveState.Disconnected;
+            _liveMessage = "Live updates unavailable.";
+        }
     }
 
-    private Color GetStatusColor(DeploymentStatus status) => status switch
+    private async Task RetryConnect()
     {
-        DeploymentStatus.Success => Color.Success,
-        DeploymentStatus.Failed => Color.Error,
-        DeploymentStatus.Cancelled => Color.Warning,
-        DeploymentStatus.Deploying or DeploymentStatus.Converting or DeploymentStatus.Merging => Color.Info,
-        DeploymentStatus.Queued => Color.Default,
-        _ => Color.Default
-    };
+        await ConnectToHub();
+        await LoadDeploymentAsync();
+        await LoadLogsAsync();
+    }
 
-    private string GetStatusIcon(DeploymentStatus status) => status switch
+    private async Task SafeInvokeAsync(Func<Task> work)
     {
-        DeploymentStatus.Success => Icons.Material.Filled.CheckCircle,
-        DeploymentStatus.Failed => Icons.Material.Filled.Error,
-        DeploymentStatus.Cancelled => Icons.Material.Filled.Cancel,
-        DeploymentStatus.Deploying => Icons.Material.Filled.RocketLaunch,
-        DeploymentStatus.Converting => Icons.Material.Filled.Transform,
-        DeploymentStatus.Merging => Icons.Material.Filled.MergeType,
-        DeploymentStatus.Queued => Icons.Material.Filled.Schedule,
-        _ => Icons.Material.Filled.HelpOutline
-    };
+        if (_disposed) return;
+        try { await InvokeAsync(work); }
+        catch (ObjectDisposedException) { }
+    }
 
-    private string GetStatusHint(DeploymentStatus status) => status switch
+    /// <summary>One formatter for log times, live and persisted: UTC time of day (the pane header says "UTC").</summary>
+    private static string FormatLogTime(DateTime timestampUtc) =>
+        DateTime.SpecifyKind(timestampUtc, DateTimeKind.Utc).ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Hub sends ISO-8601 UTC. A bare "HH:mm:ss" (older server build) is read as a UTC time of day
+    /// on the most recent matching day, never stamped with a local date.
+    /// </summary>
+    private static DateTime ParseWireTimestamp(string? value)
     {
-        DeploymentStatus.Success => "Completed without errors",
-        DeploymentStatus.Failed => "Stopped due to error — check the log",
-        DeploymentStatus.Cancelled => "Stopped by user",
-        DeploymentStatus.Deploying => "PAC is pushing the package",
-        DeploymentStatus.Converting => "LCS → Unified conversion",
-        DeploymentStatus.Merging => "Combining LCS sources",
-        DeploymentStatus.Queued => "Waiting for an available worker",
-        _ => ""
-    };
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            if (value.Contains('T') &&
+                DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var dto))
+                return dto.UtcDateTime;
+
+            if (TimeSpan.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var tod))
+            {
+                var now = DateTime.UtcNow;
+                var candidate = now.Date + tod;
+                if (candidate > now.AddMinutes(1)) candidate = candidate.AddDays(-1);
+                return DateTime.SpecifyKind(candidate, DateTimeKind.Utc);
+            }
+        }
+        return DateTime.UtcNow;
+    }
+
+    private async Task OnAutoScrollChanged(bool value)
+    {
+        _autoScroll = value;
+        try { await JS.InvokeVoidAsync("deployPortalLog.setFollow", _logPaneRef, value); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private Task JumpToLatest() => OnAutoScrollChanged(true);
+
+    /// <summary>Called by log-scroll.js when the user scrolls up while following.</summary>
+    [JSInvokable]
+    public Task OnUserScrolledUp() => SafeInvokeAsync(() =>
+    {
+        _autoScroll = false;
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
 
     private async Task CancelDeployment()
     {
         if (_deployment == null) return;
         var result = await DialogService.ShowMessageBox(
             "Cancel Deployment",
-            $"Cancel deployment #{_deployment.Id}? It will not run (or will stop being retried after restart).",
+            $"Cancel deployment #{_deployment.Id}? It will not be installed. A deployment that is already installing cannot be cancelled.",
             yesText: "Cancel deployment",
             cancelText: "Keep");
         if (result != true) return;
         try
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var d = await db.Deployments.FindAsync(_deployment.Id);
-            if (d == null) { Snackbar.Add("Deployment not found.", Severity.Warning); return; }
-            if (d.Status == DeploymentStatus.Success || d.Status == DeploymentStatus.Failed || d.Status == DeploymentStatus.Cancelled)
-            {
-                Snackbar.Add($"Deployment is already {d.Status}.", Severity.Info);
-                await LoadData();
-                StateHasChanged();
-                return;
-            }
-            d.Status = DeploymentStatus.Cancelled;
-            d.CompletedAt = DateTime.UtcNow;
-            d.ErrorMessage = "Cancelled by user.";
-            await db.SaveChangesAsync();
-            Snackbar.Add($"Deployment #{_deployment.Id} cancelled.", Severity.Success);
-            await LoadData();
+            var cancel = await Orchestrator.CancelAsync(_deployment.Id);
+            Snackbar.Add(cancel.Outcome == CancelDeploymentOutcome.Cancelled ? $"Deployment #{_deployment.Id} cancelled." : cancel.Message,
+                cancel.Outcome == CancelDeploymentOutcome.Cancelled ? Severity.Success : Severity.Info);
+            await LoadDeploymentAsync();
             StateHasChanged();
         }
         catch (Exception ex)
@@ -295,45 +614,45 @@ else
         }
     }
 
-    private string GetDuration(Deployment d)
+    // Terminal: start..completed via TimeDisplay. Active: "running" (a ticking value would need a timer; none is shown).
+    private static string GetDuration(Deployment d)
     {
-        if (d.StartedAt == null) return "-";
-        var end = d.CompletedAt ?? DateTime.UtcNow;
-        var duration = end - d.StartedAt.Value;
-        if (duration.TotalHours >= 1)
-            return duration.ToString(@"h\:mm\:ss");
-        return duration.ToString(@"mm\:ss");
+        if (d.StartedAt == null) return TimeDisplay.Duration(null, null);
+        if (!DeploymentStatusRules.IsTerminal(d.Status)) return "running";
+        return TimeDisplay.Duration(d.StartedAt, d.CompletedAt);
     }
 
-    // GetLogStyle removed in W1.4 — log levels now styled via .log-error /
-    // .log-warning classes in app.css using --mud-palette-* tokens.
-
-    // W2.1: pump auto-scroll after new logs land. We only force the
-    // scroll when (a) the user has the toggle on AND (b) they were
-    // already near the bottom — otherwise we respect their manual
-    // scroll position.
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!_newLogPending) return;
-        _newLogPending = false;
-        if (!_autoScroll) return;
-        try
+    private RenderFragment TimeValue(DateTime? dt) => @<text>
+        @if (dt is null)
         {
-            var atBottom = await JS.InvokeAsync<bool>("deployPortalLog.isAtBottom", _logPaneRef, 64);
-            if (atBottom)
-            {
-                await JS.InvokeVoidAsync("deployPortalLog.scrollToBottom", _logPaneRef);
-            }
+            <span>@TimeDisplay.UtcSeconds(null)</span>
         }
-        catch (JSDisconnectedException) { /* circuit closed during teardown — safe to ignore */ }
-        catch (TaskCanceledException) { /* component disposed mid-call */ }
-    }
+        else
+        {
+            <MudTooltip Text="@TimeDisplay.Relative(dt)"><span>@TimeDisplay.UtcSeconds(dt)</span></MudTooltip>
+        }
+    </text>;
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         if (_hubConnection != null)
         {
-            await _hubConnection.DisposeAsync();
+            try
+            {
+                if (_hubConnection.State == HubConnectionState.Connected)
+                    await _hubConnection.InvokeAsync("LeaveDeploymentGroup", Id);
+            }
+            catch { /* connection already gone */ }
+            try { await _hubConnection.DisposeAsync(); } catch { }
         }
+        if (_jsReady)
+        {
+            try { await JS.InvokeVoidAsync("deployPortalLog.dispose", _logPaneRef); }
+            catch (JSDisconnectedException) { }
+            catch (InvalidOperationException) { }
+            catch (TaskCanceledException) { }
+        }
+        _selfRef?.Dispose();
     }
 }

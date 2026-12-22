@@ -241,6 +241,69 @@ public class PackageContentServicesUnitTests
         Assert.That(models[0].Name, Is.EqualTo("mergedmodel"));
     }
 
+    // V2-5: the package-type switch must route by the normalized type. A stored value with odd case or
+    // trailing space ("unified ") still reads as Unified, not fall through to an empty/unsupported branch.
+    [Test]
+    public async Task GetModelsAsync_RoutesByNormalizedType_WhenStoredTypeHasOddCaseOrSpace()
+    {
+        var unifiedZipPath = Path.Combine(_testDir, "unified.zip");
+        using (var zip = ZipFile.Open(unifiedZipPath, ZipArchiveMode.Create))
+        {
+            CreateEntry(zip, "ApplicationSuite_1_0_0_1_managed.zip", "managed content");
+            CreateEntry(zip, "CustomExtension_1_0_0_1_managed.zip", "managed content 2");
+        }
+
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            db.Packages.Add(new Package
+            {
+                Name = "U",
+                OriginalFileName = "unified.zip",
+                StoredFilePath = unifiedZipPath,
+                PackageType = "unified " // odd case + trailing space
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var service = new PackageContentService(_dbFactory, new Mock<ILogger<PackageContentService>>().Object);
+        var models = await service.GetModelsAsync(1);
+
+        Assert.That(models, Has.Count.EqualTo(2), "a stored type of 'unified ' must route to the Unified reader");
+    }
+
+    // V2-5: the modification switch must also route by normalized type — a lowercase "unified" must not
+    // fall through to the "Unsupported package type" default branch.
+    [Test]
+    public async Task AddModelAsync_DoesNotReportUnsupported_WhenStoredTypeLowercase()
+    {
+        var unifiedZipPath = Path.Combine(_testDir, "unified.zip");
+        using (var zip = ZipFile.Open(unifiedZipPath, ZipArchiveMode.Create))
+            CreateEntry(zip, "ApplicationSuite_1_0_0_1_managed.zip", "managed content");
+        var modelFile = Path.Combine(_testDir, "newmodel.zip");
+        await File.WriteAllTextAsync(modelFile, "x");
+
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            db.Packages.Add(new Package
+            {
+                Name = "U",
+                OriginalFileName = "unified.zip",
+                StoredFilePath = unifiedZipPath,
+                PackageType = "unified" // lowercase
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var contentService = new PackageContentService(_dbFactory, new Mock<ILogger<PackageContentService>>().Object);
+        var changeLog = new Mock<IPackageChangeLogService>();
+        var svc = new PackageModificationService(_dbFactory, contentService, changeLog.Object, new Mock<ILogger<PackageModificationService>>().Object);
+
+        var (_, message) = await svc.AddModelAsync(1, modelFile);
+
+        Assert.That(message ?? "", Does.Not.Contain("Unsupported package type"),
+            "a lowercase 'unified' must route to the Unified branch, not the unsupported default");
+    }
+
     private static void CreateEntry(ZipArchive zip, string entryName, string content)
     {
         var entry = zip.CreateEntry(entryName);

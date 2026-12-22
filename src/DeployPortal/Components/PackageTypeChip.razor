@@ -1,0 +1,24 @@
+@* ============================================================
+   PackageTypeChip — the single way a package type is shown.
+   Colour and hint come from PackageTypeDisplay, so Packages,
+   PackageDetails and Deploy never diverge (one chip, one colour
+   for Merged everywhere). Replaces the per-page PkgTypeColor.
+   ============================================================ *@
+
+<MudTooltip Text="@PackageTypeDisplay.Hint(Type)" Disabled="@(!ShowTooltip)">
+    <MudChip T="string"
+             Size="@Size"
+             Variant="@Variant"
+             Color="@PackageTypeDisplay.Color(Type)"
+             Class="@Class">
+        @(string.IsNullOrEmpty(Type) ? "Unknown" : Type)
+    </MudChip>
+</MudTooltip>
+
+@code {
+    [Parameter] public string? Type { get; set; }
+    [Parameter] public Size Size { get; set; } = Size.Small;
+    [Parameter] public Variant Variant { get; set; } = Variant.Outlined;
+    [Parameter] public bool ShowTooltip { get; set; } = true;
+    [Parameter] public string? Class { get; set; }
+}

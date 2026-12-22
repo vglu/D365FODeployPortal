@@ -1,0 +1,260 @@
+@* Shared deployment list used by both tabs of /deployments (Active and Archive).
+   Parent owns the data, the filters and the actions; this component only renders and reports intent.
+   Filtering is per-column (package, environment, status, queued range) - there is deliberately no free-text box. *@
+@inject NavigationManager Nav
+
+<div class="dp-deploy-table">
+    <MudStack Row="true" Wrap="Wrap.Wrap" Class="mb-4 mt-4" Spacing="3" AlignItems="AlignItems.Center">
+        <MudSelect T="int?" Value="PackageId" ValueChanged="PackageIdChanged" Label="Package" Variant="Variant.Outlined"
+                   Clearable="true" Class="dp-filter-field">
+            @foreach (var pkg in Packages)
+            {
+                <MudSelectItem T="int?" Value="@((int?)pkg.Id)">@pkg.Name</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="int?" Value="EnvironmentId" ValueChanged="EnvironmentIdChanged" Label="Environment" Variant="Variant.Outlined"
+                   Clearable="true" Class="dp-filter-field">
+            @foreach (var env in Environments)
+            {
+                <MudSelectItem T="int?" Value="@((int?)env.Id)">@env.Name</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="DeploymentStatus" MultiSelection="true" SelectedValues="Statuses" SelectedValuesChanged="StatusesChanged"
+                   Label="Status" Variant="Variant.Outlined" Clearable="true" Class="dp-filter-field">
+            @foreach (var s in _allStatuses)
+            {
+                <MudSelectItem T="DeploymentStatus" Value="@s">@DeploymentStatusDisplay.Label(s)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudDateRangePicker DateRange="QueuedRange" DateRangeChanged="QueuedRangeChanged" Label="Queued between (UTC)"
+                            Variant="Variant.Outlined" Clearable="true" Class="dp-filter-field" />
+        <MudButton Variant="Variant.Outlined" OnClick="OnFilter" StartIcon="@Icons.Material.Outlined.Search">
+            Apply filters
+        </MudButton>
+        @if (HasFilters)
+        {
+            <MudButton Variant="Variant.Text" OnClick="OnClearFilters" StartIcon="@Icons.Material.Outlined.FilterAltOff">
+                Clear filters
+            </MudButton>
+        }
+    </MudStack>
+
+    @if (Limit > 0 && Items.Count >= Limit)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+            Showing the latest @Limit — narrow the filters to see more.
+        </MudAlert>
+    }
+
+    <MudTable T="Deployment" Items="@Items" Dense="true" Hover="true" Elevation="2" Loading="@Loading"
+              Breakpoint="Breakpoint.Sm" FixedHeader="true" Height="clamp(320px, calc(100vh - 380px), 720px)"
+              RowsPerPage="25">
+        <HeaderContent>
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.Id))">ID</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.Package.Name))">Package</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.Environment.Name))">Environment</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => DeploymentStatusDisplay.Label(x.Status)))">Status</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.QueuedAt))">Queued</MudTableSortLabel></MudTh>
+            @if (!Archived)
+            {
+                <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.StartedAt ?? DateTime.MinValue))">Started</MudTableSortLabel></MudTh>
+            }
+            <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.CompletedAt ?? DateTime.MinValue))">Completed</MudTableSortLabel></MudTh>
+            @if (Archived)
+            {
+                <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.ArchivedAt ?? DateTime.MinValue))">Archived at</MudTableSortLabel></MudTh>
+            }
+            else
+            {
+                <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => DurationTicks(x)))">Duration</MudTableSortLabel></MudTh>
+            }
+            <MudTh Class="dp-col-links">
+                <MudTooltip Text="DevOps links"><MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" aria-label="DevOps links" /></MudTooltip>
+            </MudTh>
+            <MudTh Class="dp-col-actions">Actions</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="ID">
+                <MudLink Href="@($"/deployments/{context.Id}")" Typo="Typo.body2" aria-label="@($"Open deployment {context.Id}")">#@context.Id</MudLink>
+            </MudTd>
+            <MudTd DataLabel="Package">
+                <MudLink Href="@($"/packages/{context.Package.Id}/details")" Typo="Typo.body2" Class="cursor-pointer">
+                    @context.Package.Name
+                </MudLink>
+            </MudTd>
+            <MudTd DataLabel="Environment">
+                <MudLink Href="/environments" Typo="Typo.body2" Class="cursor-pointer">
+                    @context.Environment.Name
+                </MudLink>
+            </MudTd>
+            <MudTd DataLabel="Status">
+                <StatusChip Status="@context.Status" />
+                @if (context.IsSimulated)
+                {
+                    <MudTooltip Text="Simulated run — the package was not installed (Settings → Simulate deployment).">
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning"
+                                 Icon="@Icons.Material.Filled.Science" Class="ml-1">Simulated</MudChip>
+                    </MudTooltip>
+                }
+            </MudTd>
+            <MudTd DataLabel="Queued">@TimeCell(context.QueuedAt)</MudTd>
+            @if (!Archived)
+            {
+                <MudTd DataLabel="Started">@TimeCell(context.StartedAt)</MudTd>
+            }
+            <MudTd DataLabel="Completed">@TimeCell(context.CompletedAt)</MudTd>
+            @if (Archived)
+            {
+                <MudTd DataLabel="Archived at">@TimeCell(context.ArchivedAt)</MudTd>
+            }
+            else
+            {
+                <MudTd DataLabel="Duration">@DurationText(context)</MudTd>
+            }
+            <MudTd DataLabel="Links" Class="dp-cell-center">
+                @if (!string.IsNullOrEmpty(context.ReleaseUrl))
+                {
+                    <MudTooltip Text="Azure DevOps Release">
+                        <MudIconButton Icon="@Icons.Material.Filled.Rocket" Size="Size.Small" Color="Color.Primary"
+                                       Href="@context.ReleaseUrl" Target="_blank" aria-label="Open Azure DevOps release" />
+                    </MudTooltip>
+                }
+                @if (!string.IsNullOrEmpty(context.DevOpsTaskUrl))
+                {
+                    <MudTooltip Text="@context.DevOpsTaskUrl">
+                        <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Color="Color.Info"
+                                       Href="@context.DevOpsTaskUrl" Target="_blank" aria-label="Open DevOps task" />
+                    </MudTooltip>
+                }
+            </MudTd>
+            <MudTd DataLabel="Actions">
+                @if (!Archived && DeploymentStatusRules.CanCancel(context.Status))
+                {
+                    <MudTooltip Text="Cancel deployment">
+                        <MudIconButton Icon="@Icons.Material.Filled.Cancel" Size="Size.Small" Color="Color.Error"
+                                       OnClick="@(() => OnCancel.InvokeAsync(context))" aria-label="@($"Cancel deployment {context.Id}")" />
+                    </MudTooltip>
+                }
+                <MudTooltip Text="View details">
+                    <MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" Color="Color.Default"
+                                   OnClick="@(() => Nav.NavigateTo($"/deployments/{context.Id}"))" aria-label="@($"View details of deployment {context.Id}")" />
+                </MudTooltip>
+                @if (Archived)
+                {
+                    <MudTooltip Text="Restore">
+                        <MudIconButton Icon="@Icons.Material.Filled.Unarchive" Size="Size.Small" Color="Color.Success"
+                                       OnClick="@(() => OnRestore.InvokeAsync(context))" aria-label="@($"Restore deployment {context.Id} from archive")" />
+                    </MudTooltip>
+                    <MudTooltip Text="@(DeploymentStatusRules.IsTerminal(context.Status) ? "Delete permanently" : RunningHint)">
+                        <span>
+                            <MudIconButton Icon="@Icons.Material.Filled.DeleteForever" Size="Size.Small" Color="Color.Error"
+                                           Disabled="@(!DeploymentStatusRules.IsTerminal(context.Status))"
+                                           OnClick="@(() => OnDelete.InvokeAsync(context))" aria-label="@($"Delete deployment {context.Id} permanently")" />
+                        </span>
+                    </MudTooltip>
+                }
+                else
+                {
+                    <MudTooltip Text="@(DeploymentStatusRules.IsTerminal(context.Status) ? "Archive" : RunningHint)">
+                        <span>
+                            <MudIconButton Icon="@Icons.Material.Filled.Archive" Size="Size.Small" Color="Color.Default"
+                                           Disabled="@(!DeploymentStatusRules.IsTerminal(context.Status))"
+                                           OnClick="@(() => OnArchive.InvokeAsync(context))" aria-label="@($"Archive deployment {context.Id}")" />
+                        </span>
+                    </MudTooltip>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="pa-4">
+                @if (HasFilters)
+                {
+                    <MudText Typo="Typo.body1">No deployments match the current filters.</MudText>
+                    <MudButton Variant="Variant.Outlined" OnClick="OnClearFilters" StartIcon="@Icons.Material.Outlined.FilterAltOff">
+                        Clear filters
+                    </MudButton>
+                }
+                else if (Archived)
+                {
+                    <MudText Typo="Typo.body1">No archived deployments.</MudText>
+                    <MudLink Href="/deploy">Start a deployment</MudLink>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body1">No deployments yet.</MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/deploy" StartIcon="@Icons.Material.Filled.RocketLaunch">
+                        Start a deployment
+                    </MudButton>
+                }
+            </MudStack>
+        </NoRecordsContent>
+        <PagerContent>
+            <MudTablePager PageSizeOptions="@(new[] { 25, 50, 100 })" />
+        </PagerContent>
+    </MudTable>
+</div>
+
+@code {
+    private static readonly DeploymentStatus[] _allStatuses = Enum.GetValues<DeploymentStatus>();
+
+    /// <summary>Rows to show (parent owns the list and mutates it on live poll).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<Deployment> Items { get; set; } = Array.Empty<Deployment>();
+    /// <summary>true = Archive tab (Restore/Delete, Archived At); false = Active tab (Cancel/Archive, Started, Duration).</summary>
+    [Parameter] public bool Archived { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    /// <summary>Query row cap; when Items.Count reaches it a "showing the latest N" notice appears. 0 disables.</summary>
+    [Parameter] public int Limit { get; set; }
+
+    [Parameter] public IReadOnlyList<Package> Packages { get; set; } = Array.Empty<Package>();
+    [Parameter] public IReadOnlyList<Models.Environment> Environments { get; set; } = Array.Empty<Models.Environment>();
+
+    // Filter values (two-way via the *Changed callbacks, so @bind-X works from the parent).
+    [Parameter] public int? PackageId { get; set; }
+    [Parameter] public EventCallback<int?> PackageIdChanged { get; set; }
+    [Parameter] public int? EnvironmentId { get; set; }
+    [Parameter] public EventCallback<int?> EnvironmentIdChanged { get; set; }
+    [Parameter] public IEnumerable<DeploymentStatus>? Statuses { get; set; }
+    [Parameter] public EventCallback<IEnumerable<DeploymentStatus>> StatusesChanged { get; set; }
+    [Parameter] public DateRange? QueuedRange { get; set; }
+    [Parameter] public EventCallback<DateRange> QueuedRangeChanged { get; set; }
+
+    [Parameter] public EventCallback OnFilter { get; set; }
+    [Parameter] public EventCallback OnClearFilters { get; set; }
+
+    // Row actions.
+    [Parameter] public EventCallback<Deployment> OnCancel { get; set; }
+    [Parameter] public EventCallback<Deployment> OnArchive { get; set; }
+    [Parameter] public EventCallback<Deployment> OnRestore { get; set; }
+    [Parameter] public EventCallback<Deployment> OnDelete { get; set; }
+
+    private const string RunningHint = "Finish or cancel this deployment before archiving.";
+
+    private bool HasFilters =>
+        PackageId.HasValue || EnvironmentId.HasValue
+        || (Statuses?.Any() ?? false)
+        || QueuedRange?.Start != null || QueuedRange?.End != null;
+
+    // Started -> terminal: real duration. Started but not terminal: "running". Never started: dash.
+    private static string DurationText(Deployment d)
+    {
+        if (d.StartedAt == null) return TimeDisplay.Duration(null, null);
+        if (!DeploymentStatusRules.IsTerminal(d.Status)) return "running";
+        return TimeDisplay.Duration(d.StartedAt, d.CompletedAt);
+    }
+
+    private static long DurationTicks(Deployment d) =>
+        d.StartedAt == null || d.CompletedAt == null || !DeploymentStatusRules.IsTerminal(d.Status)
+            ? -1
+            : Math.Max(0, (d.CompletedAt.Value - d.StartedAt.Value).Ticks);
+
+    private RenderFragment TimeCell(DateTime? dt) => @<text>
+        @if (dt is null)
+        {
+            <span>@TimeDisplay.Utc(null)</span>
+        }
+        else
+        {
+            <MudTooltip Text="@TimeDisplay.Relative(dt)"><span>@TimeDisplay.Utc(dt)</span></MudTooltip>
+        }
+    </text>;
+}

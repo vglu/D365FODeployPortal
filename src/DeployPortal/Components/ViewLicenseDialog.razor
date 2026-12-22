@@ -1,4 +1,3 @@
-@using System.Text
 @using System.Xml.Linq
 @using MudBlazor
 @inject IJSRuntime JS
@@ -9,13 +8,17 @@
         <MudText Typo="Typo.h6">@Title</MudText>
     </TitleContent>
     <DialogContent>
-        <MudPaper Class="license-viewer-paper" Elevation="0" Outlined="true">
+        @if (_xmlFailed)
+        {
+            <MudText Typo="Typo.caption" Class="mb-1">Not valid XML — showing source text.</MudText>
+        }
+        <MudPaper Class="license-viewer-paper" Elevation="0" Outlined="true" role="region" tabindex="0" aria-label="License file contents">
             <pre class="license-viewer-code"><code>@_displayContent</code></pre>
         </MudPaper>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="CopyToClipboard" StartIcon="@Icons.Material.Filled.ContentCopy">Copy to clipboard</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Close">Close</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="CopyToClipboard" StartIcon="@Icons.Material.Filled.ContentCopy">Copy to clipboard</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -28,13 +31,19 @@
 
     private string _displayContent = "";
     private string _content = "";
+    private bool _xmlFailed;
 
     protected override void OnParametersSet()
     {
         _content = NormalizeContent(ContentText ?? "");
         var treatAsXml = IsXml || LooksLikeXml(_content);
-        _displayContent = treatAsXml ? TryFormatXml(_content) : _content;
-        StateHasChanged();
+        _xmlFailed = false;
+        _displayContent = _content;
+        if (treatAsXml && !TryFormatXml(_content, out _displayContent))
+        {
+            _displayContent = _content;
+            _xmlFailed = true;
+        }
     }
 
     /// <summary>Strip BOM and normalize so XML detection and parsing work.</summary>
@@ -55,68 +64,22 @@
         return false;
     }
 
-    private const int AttributeValueWrapLength = 80;
-
-    private static string TryFormatXml(string raw)
+    /// <summary>Pretty-prints the whole XML document; returns false (and raw text) if parsing fails.</summary>
+    private static bool TryFormatXml(string raw, out string formatted)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return raw;
-        var normalized = raw.TrimStart('\uFEFF').Trim();
-        if (string.IsNullOrEmpty(normalized)) return raw;
+        formatted = raw;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
         try
         {
-            var doc = XDocument.Parse(normalized);
-            return BuildFormattedLicenseXml(doc);
+            var doc = XDocument.Parse(raw.TrimStart('\uFEFF').Trim());
+            var body = doc.ToString();
+            formatted = doc.Declaration != null ? doc.Declaration + System.Environment.NewLine + body : body;
+            return true;
         }
         catch
         {
-            return raw;
+            return false;
         }
-    }
-
-    /// <summary>
-    /// Builds XML in the exact display format: declaration, then &lt;License with one attribute per line, long values wrapped.
-    /// </summary>
-    private static string BuildFormattedLicenseXml(XDocument doc)
-    {
-        var sb = new StringBuilder();
-        if (doc.Declaration != null)
-        {
-            sb.Append("<?xml version=\"");
-            sb.Append(doc.Declaration.Version ?? "1.0");
-            sb.Append("\" encoding=\"");
-            sb.Append(doc.Declaration.Encoding ?? "utf-8");
-            sb.AppendLine("\"?>");
-        }
-        var root = doc.Root;
-        if (root == null) return doc.ToString();
-        sb.Append("<");
-        sb.Append(root.Name.LocalName);
-        var indent = "  ";
-        foreach (var a in root.Attributes())
-        {
-            sb.AppendLine();
-            sb.Append(indent);
-            sb.Append(a.Name.LocalName);
-            sb.Append("=\"");
-            var val = a.Value;
-            if (val.Length > AttributeValueWrapLength)
-            {
-                for (int i = 0; i < val.Length; i += AttributeValueWrapLength)
-                {
-                    if (i > 0) sb.Append("\n  ");
-                    var len = Math.Min(AttributeValueWrapLength, val.Length - i);
-                    sb.Append(val.Substring(i, len));
-                }
-            }
-            else
-                sb.Append(val);
-            sb.Append("\"");
-        }
-        if (root.IsEmpty || (!root.HasElements && !root.Nodes().Any()))
-            sb.AppendLine(" />");
-        else
-            sb.AppendLine(">");
-        return sb.ToString();
     }
 
     private async Task CopyToClipboard()

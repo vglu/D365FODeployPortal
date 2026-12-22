@@ -1,0 +1,9 @@
+/* Scoped styles for NavMenu footer. */
+.dp-nav-footer ::deep .dp-nav-footer-link {
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.dp-nav-footer-version {
+    opacity: 0.7;
+}

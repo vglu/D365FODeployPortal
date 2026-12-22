@@ -1,10 +1,6 @@
 @page "/packages"
-@implements IDisposable
+@implements IAsyncDisposable
 @inject PackageService PkgService
-@inject MergeService MergeSvc
-@inject AzureDevOpsBuildService BuildService
-@inject ISettingsService SettingsSvc
-@inject ISecretProtectionService SecretSvc
 @inject NavigationManager NavManager
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -12,15 +8,18 @@
 
 <PageTitle>Packages</PageTitle>
 
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-4">Packages</MudText>
+
+<div class="dp-packages-page">
 @* Upload area with drop zone *@
 <MudPaper Class="pa-4 mb-4" Elevation="2">
     <div id="packages-drop-zone" @ref="_dropZoneRef" class="packages-drop-zone @(_dropZoneActive ? "packages-drop-zone-active" : "")">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
             <MudIcon Icon="@Icons.Material.Filled.CloudUpload" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">Upload Package</MudText>
+            <MudText Typo="Typo.h6">Upload package</MudText>
             <MudSpacer />
             <MudSelect @bind-Value="_uploadType" Label="Package type" Variant="Variant.Outlined"
-                       Margin="Margin.Dense" Style="width:160px" Dense="true">
+                       Margin="Margin.Dense" Class="dp-pkg-type-select" Dense="true">
                 <MudSelectItem Value="@("Auto")">Auto-detect</MudSelectItem>
                 <MudSelectItem Value="@("LCS")">LCS</MudSelectItem>
                 <MudSelectItem Value="@("Unified")">Unified</MudSelectItem>
@@ -31,7 +30,7 @@
             <MudButton Variant="Variant.Filled" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.CloudUpload"
                        OnClick="@OpenFilePicker" Disabled="@_uploading">
-                @(_uploading ? _uploadProgress : "Select ZIP file(s)")
+                @(_uploading ? "Uploading..." : "Select ZIP file(s)")
             </MudButton>
             <MudButton Variant="Variant.Outlined" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.Build"
@@ -44,6 +43,10 @@
     @if (_uploading)
     {
         <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mt-2" />
+        @if (!string.IsNullOrEmpty(_uploadProgress))
+        {
+            <MudText Typo="Typo.caption" Class="mt-1 mud-text-secondary" role="status" aria-live="polite">@_uploadProgress</MudText>
+        }
     }
     @if (!string.IsNullOrEmpty(_lastDetectedType))
     {
@@ -55,58 +58,69 @@
 
 @* Package tabs: Active | Archive (like Deployments) *@
 <MudTabs Elevation="2" Rounded="true" Color="Color.Primary" @bind-ActivePanelIndex="_packagesTabIndex" Class="mb-4">
-    <MudTabPanel Text="Active Packages" Icon="@Icons.Material.Filled.Inventory2">
+    <MudTabPanel Text="Active packages" Icon="@Icons.Material.Filled.Inventory2">
 @* Active package table *@
 <MudTable @ref="_table" Items="@_packages" Dense="true" Hover="true" Elevation="0" Loading="@_loading"
           MultiSelection="true" @bind-SelectedItems="_selectedForMerge" SelectOnRowClick="false"
           Filter="new Func<Package, bool>(FilterFunc)" FixedHeader="true"
           Breakpoint="Breakpoint.None" Class="dp-packages-table">
     <ToolBarContent>
-        <MudText Typo="Typo.h6">Active Packages</MudText>
-        @if (_selectedForMerge.Count >= 2)
-        {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
-                       StartIcon="@Icons.Material.Filled.MergeType" Class="ml-3"
-                       OnClick="@MergeSelected" Disabled="@_merging">
-                @(_merging ? "Merging..." : $"Merge {_selectedForMerge.Count} packages")
-            </MudButton>
-        }
+        <MudText Typo="Typo.h6">Active packages</MudText>
         @if (_selectedForMerge.Count >= 1)
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Error" Size="Size.Small"
-                       StartIcon="@Icons.Material.Filled.Delete" Class="ml-3"
+            <MudText Typo="Typo.body2" Class="ml-3">@_selectedForMerge.Count selected</MudText>
+            @if (_selectedForMerge.Count >= 2)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.MergeType" Class="ml-3"
+                           OnClick="@MergeSelected" Disabled="@_deleting">
+                    Merge
+                </MudButton>
+            }
+            <MudDivider Vertical="true" FlexItem="true" Class="mx-4" />
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.Delete"
                        OnClick="@ConfirmDeleteSelected" Disabled="@_deleting">
-                @(_deleting ? "Deleting..." : $"Delete {_selectedForMerge.Count} package(s)")
+                @(_deleting ? "Deleting..." : "Delete")
+            </MudButton>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-2"
+                       OnClick="@ClearSelection" Disabled="@_deleting">
+                Clear selection
             </MudButton>
         }
         <MudSpacer />
-        <MudTextField @bind-Value="_searchText" Placeholder="Search..." Variant="Variant.Outlined"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
-                      Immediate="true" DebounceInterval="200" Margin="Margin.Dense"
-                      Clearable="true" Style="max-width:280px" />
+        @if (HasActiveFilter)
+        {
+            <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined"
+                     OnClose="ClearFilter" title="@FilterSummary()">Filtered: @FilterSummary()</MudChip>
+        }
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.FilterList"
+                   OnClick="OpenFilterDialog" Class="ml-2">Advanced filter</MudButton>
     </ToolBarContent>
     <HeaderContent>
         <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel></MudTh>
         <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
-        <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Type</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel></MudTh>
         <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
         <MudTh Class="dp-col-uploaded"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)" InitialDirection="SortDirection.Descending">Uploaded</MudTableSortLabel></MudTh>
         <MudTh Class="dp-col-license">
-            <MudTooltip Text="License Files"><MudIcon Icon="@Icons.Material.Filled.Gavel" Size="Size.Small" /></MudTooltip>
+            <MudTooltip Text="License files"><MudIcon Icon="@Icons.Material.Filled.Gavel" Size="Size.Small" /></MudTooltip>
         </MudTh>
         <MudTh Class="dp-col-actions">Actions</MudTh>
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Name">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                @if ((context.PackageType == "Merged" || context.ParentMergeFromId.HasValue) && !string.IsNullOrEmpty(context.MergeSourceNames))
+                @if ((PackageTypes.IsMerged(context.PackageType) || context.ParentMergeFromId.HasValue) && !string.IsNullOrEmpty(context.MergeSourceNames))
                 {
                     <MudIconButton Icon="@(_expandedRows.Contains(context.Id) ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
                                    Size="Size.Small" OnClick="@(() => ToggleExpand(context.Id))"
+                                   aria-label="@($"Show source packages of {context.Name}")"
+                                   aria-expanded="@(_expandedRows.Contains(context.Id) ? "true" : "false")"
                                    title="Show source packages" />
                 }
-                <MudTooltip Text="@context.Name">
-                    <span class="dp-col-truncate">@context.Name</span>
+                <MudTooltip Text="@($"Open package contents: {context.Name}")">
+                    <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-col-truncate">@context.Name</MudLink>
                 </MudTooltip>
             </MudStack>
         </MudTd>
@@ -115,16 +129,13 @@
                 <span class="mud-text-secondary dp-text-table-aux dp-col-truncate dp-col-file">@context.OriginalFileName</span>
             </MudTooltip>
         </MudTd>
-        <MudTd DataLabel="Type">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
-                     Color="@PkgTypeColor(context.PackageType)">
-                @context.PackageType
-            </MudChip>
+        <MudTd DataLabel="Package type">
+            <PackageTypeChip Type="@context.PackageType" />
         </MudTd>
-        <MudTd DataLabel="Size">@FormatSize(context.FileSizeBytes)</MudTd>
+        <MudTd DataLabel="Size">@SizeDisplay.Format(context.FileSizeBytes)</MudTd>
         <MudTd DataLabel="Uploaded" Class="dp-col-uploaded">
-            <MudTooltip Text="@context.UploadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                <span>@context.UploadedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
+            <MudTooltip Text="@TimeDisplay.Relative(context.UploadedAt)">
+                <span>@TimeDisplay.Utc(context.UploadedAt)</span>
             </MudTooltip>
         </MudTd>
         <MudTd DataLabel="License" Class="dp-col-license">
@@ -137,32 +148,34 @@
         </MudTd>
         <MudTd DataLabel="Actions" Class="dp-col-actions">
             <MudStack Row="true" Spacing="0" Justify="Justify.FlexEnd">
-                <MudTooltip Text="Properties">
+                <MudTooltip Text="Package contents">
                     <MudIconButton Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Small" Color="Color.Primary"
+                                   aria-label="@($"Package contents of {context.Name}")"
                                    Href="@($"/packages/{context.Id}/details")" />
                 </MudTooltip>
                 <MudTooltip Text="Download">
                     <MudIconButton Icon="@Icons.Material.Filled.Download" Size="Size.Small" Color="Color.Default"
+                                   aria-label="@($"Download {context.Name}")"
                                    OnClick="@(() => DownloadPackage(context))" />
                 </MudTooltip>
                 <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" Dense="true"
-                         AriaLabel="Tools"
+                         AriaLabel="@($"More actions for {context.Name}")"
                          AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
-                    @if (context.PackageType == "LCS" || context.PackageType == "Merged")
+                    @if (PackageTypes.IsLcsLayout(context.PackageType))
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.Transform"
                                      OnClick="@(() => ConvertToUnified(context))"
                                      Disabled="@(_converting.Contains(context.Id))">
-                            @(_converting.Contains(context.Id) ? "Converting..." : "Convert to Unified")
+                            @(_converting.Contains(context.Id) ? "Converting..." : "Convert to Unified package")
                         </MudMenuItem>
                         <MudMenuItem Icon="@Icons.Material.Filled.FileDownload"
                                      OnClick="@(() => ConvertAndDownload(context, "Unified"))"
                                      Disabled="@(_converting.Contains(context.Id))">
-                            Download as Unified
+                            Download as Unified package
                         </MudMenuItem>
                         <MudDivider />
                     }
-                    @if (context.PackageType == "Unified")
+                    @if (PackageTypes.IsUnified(context.PackageType))
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.Transform"
                                      OnClick="@(() => ConvertToLcs(context))"
@@ -178,13 +191,13 @@
                     }
                     <MudMenuItem Icon="@Icons.Material.Filled.UploadFile"
                                  OnClick="@(() => OpenLicenseUpload(context))">
-                        Upload License Files
+                        Upload license files
                     </MudMenuItem>
                     @if (HasLicenseFiles(context))
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.FileDownload"
                                      OnClick="@(() => DownloadLicenses(context))">
-                            Download License Files
+                            Download license files
                         </MudMenuItem>
                     }
                     <MudMenuItem Icon="@Icons.Material.Outlined.Refresh"
@@ -218,18 +231,18 @@
         @if (!string.IsNullOrEmpty(context.MergeSourceNames) && _expandedRows.Contains(context.Id))
         {
             <MudTr Class="master-detail-row">
-                <td colspan="8">
+                <td colspan="@ActiveColumnCount">
                     <div class="master-detail-content">
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
-                            @if (context.PackageType == "Merged")
+                            @if (PackageTypes.IsMerged(context.PackageType))
                             {
                                 <MudIcon Icon="@Icons.Material.Filled.MergeType" Size="Size.Small" Color="Color.Primary" />
-                                <MudText Typo="Typo.subtitle2" Color="Color.Primary">Merged from:</MudText>
+                                <MudText Typo="Typo.body1" Class="font-weight-medium" Color="Color.Primary">Merged from:</MudText>
                             }
                             else
                             {
                                 <MudIcon Icon="@Icons.Material.Filled.Transform" Size="Size.Small" Color="Color.Info" />
-                                <MudText Typo="Typo.subtitle2" Color="Color.Info">Converted from:</MudText>
+                                <MudText Typo="Typo.body1" Class="font-weight-medium" Color="Color.Info">Converted from:</MudText>
                             }
                         </MudStack>
                         <MudStack Spacing="1">
@@ -247,181 +260,175 @@
         }
     </ChildRowContent>
     <NoRecordsContent>
-        <MudText Color="Color.Warning" Class="pa-4">No active packages. Upload or restore from Archive.</MudText>
+        @if (!_loading)
+        {
+            @if (HasActiveFilter && _packages.Count > 0)
+            {
+                <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="pa-4">
+                    <MudText Typo="Typo.body1">No active packages match the current filter.</MudText>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ClearFilter">Clear filter</MudButton>
+                </MudStack>
+            }
+            else
+            {
+                <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="pa-4">
+                    <MudText Typo="Typo.body1">No active packages yet. Upload a package, or restore one from the Archive tab.</MudText>
+                    @* Distinct label from the drop-zone button so there is only one
+                       "Select ZIP file(s)" control on the page (avoids an ambiguous
+                       accessible name and a strict-locator clash in the E2E tests). *@
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                               StartIcon="@Icons.Material.Filled.CloudUpload"
+                               OnClick="@OpenFilePicker" Disabled="@_uploading">
+                        Upload your first package
+                    </MudButton>
+                </MudStack>
+            }
+        }
     </NoRecordsContent>
 </MudTable>
     </MudTabPanel>
 
     <MudTabPanel Text="Archive" Icon="@Icons.Material.Filled.Archive">
-        <MudTable Items="@_archivedPackages" Dense="true" Hover="true" Elevation="0" Loading="@_loadingArchive" FixedHeader="true" Class="mt-4">
+        <MudTable Items="@_archivedPackages" Dense="true" Hover="true" Elevation="0" Loading="@_loadingArchive" FixedHeader="true"
+                  Breakpoint="Breakpoint.None" Class="dp-packages-table dp-archive-table mt-4"
+                  Filter="new Func<Package, bool>(FilterFunc)">
             <ToolBarContent>
-                <MudText Typo="Typo.h6">Archived Packages</MudText>
+                <MudText Typo="Typo.h6">Archived packages</MudText>
                 <MudSpacer />
+                @if (HasActiveFilter)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined"
+                             OnClose="ClearFilter" title="@FilterSummary()">Filtered: @FilterSummary()</MudChip>
+                }
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.FilterList"
+                           OnClick="OpenFilterDialog" Class="ml-2">Advanced filter</MudButton>
             </ToolBarContent>
             <HeaderContent>
-                <MudTh>Name</MudTh>
-                <MudTh>File</MudTh>
-                <MudTh>Type</MudTh>
-                <MudTh>Size</MudTh>
-                <MudTh>Uploaded</MudTh>
-                <MudTh>Archived</MudTh>
-                <MudTh Style="width:120px">Actions</MudTh>
+                <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
+                <MudTh Class="dp-col-uploaded"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)">Uploaded</MudTableSortLabel></MudTh>
+                <MudTh Class="dp-col-uploaded"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.ArchivedAt ?? DateTime.MinValue)" InitialDirection="SortDirection.Descending">Archived</MudTableSortLabel></MudTh>
+                <MudTh Class="dp-col-actions">Actions</MudTh>
             </HeaderContent>
             <RowTemplate>
-                <MudTd DataLabel="Name">@context.Name</MudTd>
-                <MudTd DataLabel="File"><span class="mud-text-secondary dp-text-table-aux">@context.OriginalFileName</span></MudTd>
-                <MudTd DataLabel="Type">
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@PkgTypeColor(context.PackageType)">@context.PackageType</MudChip>
-                </MudTd>
-                <MudTd DataLabel="Size">@FormatSize(context.FileSizeBytes)</MudTd>
-                <MudTd DataLabel="Uploaded">
-                    <MudTooltip Text="@context.UploadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                        <span>@context.UploadedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
+                <MudTd DataLabel="Name">
+                    <MudTooltip Text="@($"Open package contents: {context.Name}")">
+                        <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-col-truncate">@context.Name</MudLink>
                     </MudTooltip>
                 </MudTd>
-                <MudTd DataLabel="Archived">
+                <MudTd DataLabel="File">
+                    <MudTooltip Text="@context.OriginalFileName">
+                        <span class="mud-text-secondary dp-text-table-aux dp-col-truncate dp-col-file">@context.OriginalFileName</span>
+                    </MudTooltip>
+                </MudTd>
+                <MudTd DataLabel="Package type">
+                    <PackageTypeChip Type="@context.PackageType" />
+                </MudTd>
+                <MudTd DataLabel="Size">@SizeDisplay.Format(context.FileSizeBytes)</MudTd>
+                <MudTd DataLabel="Uploaded" Class="dp-col-uploaded">
+                    <MudTooltip Text="@TimeDisplay.Relative(context.UploadedAt)">
+                        <span>@TimeDisplay.Utc(context.UploadedAt)</span>
+                    </MudTooltip>
+                </MudTd>
+                <MudTd DataLabel="Archived" Class="dp-col-uploaded">
                     @if (context.ArchivedAt.HasValue)
                     {
-                        <MudTooltip Text="@context.ArchivedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.ArchivedAt.Value.ToLocalTime().ToString("MM-dd HH:mm")</span>
+                        <MudTooltip Text="@TimeDisplay.Relative(context.ArchivedAt)">
+                            <span>@TimeDisplay.Utc(context.ArchivedAt)</span>
                         </MudTooltip>
                     }
-                    else { <span>-</span> }
+                    else { <span>@TimeDisplay.Utc(null)</span> }
                 </MudTd>
-                <MudTd DataLabel="Actions">
+                <MudTd DataLabel="Actions" Class="dp-col-actions">
+                    <MudStack Row="true" Spacing="0" Justify="Justify.FlexEnd">
                     <MudTooltip Text="Download">
                         <MudIconButton Icon="@Icons.Material.Filled.Download" Size="Size.Small" Color="Color.Primary"
+                                       aria-label="@($"Download {context.Name}")"
                                        OnClick="@(() => DownloadPackage(context))" />
                     </MudTooltip>
-                    <MudTooltip Text="Manage content">
+                    <MudTooltip Text="Package contents">
                         <MudIconButton Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Small"
+                                       aria-label="@($"Package contents of {context.Name}")"
                                        Href="@($"/packages/{context.Id}/details")" Target="_self" />
                     </MudTooltip>
                     <MudTooltip Text="Restore">
                         <MudIconButton Icon="@Icons.Material.Filled.Unarchive" Size="Size.Small" Color="Color.Success"
+                                       aria-label="@($"Restore {context.Name}")"
                                        OnClick="@(() => RestorePackage(context))" />
                     </MudTooltip>
                     <MudTooltip Text="Delete permanently">
                         <MudIconButton Icon="@Icons.Material.Filled.DeleteForever" Size="Size.Small" Color="Color.Error"
+                                       aria-label="@($"Delete {context.Name} permanently")"
                                        OnClick="@(() => DeletePackagePermanently(context))" />
                     </MudTooltip>
+                    </MudStack>
                 </MudTd>
             </RowTemplate>
             <NoRecordsContent>
-                <MudText Color="Color.Default" Class="pa-4">No archived packages.</MudText>
+                @if (!_loadingArchive)
+                {
+                    @if (HasActiveFilter && _archivedPackages.Count > 0)
+                    {
+                        <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="pa-4">
+                            <MudText Typo="Typo.body1">No archived packages match the current filter.</MudText>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="ClearFilter">Clear filter</MudButton>
+                        </MudStack>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body1" Class="pa-4 mud-text-secondary">No archived packages. Packages you archive from the Active tab appear here.</MudText>
+                    }
+                }
             </NoRecordsContent>
         </MudTable>
     </MudTabPanel>
 </MudTabs>
 
-@* Merge name dialog *@
-<MudDialog @bind-Visible="_mergeDialogVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true })">
+</div>
+
+@* Advanced filter dialog: each field names its column and condition (no quick filter). Applies to Active and Archive tabs. *@
+<MudDialog @bind-Visible="_filterDialogVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true })">
     <TitleContent>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-            <MudIcon Icon="@Icons.Material.Filled.MergeType" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">Merge Packages</MudText>
+            <MudIcon Icon="@Icons.Material.Filled.FilterList" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Advanced filter</MudText>
         </MudStack>
     </TitleContent>
     <DialogContent>
-        @if (_mergeStrategy != null)
-        {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                @if (_mergeStrategy == "LCS")
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="_dName" Label="Name contains" Variant="Variant.Outlined" Immediate="true" Clearable="true" />
+            <MudTextField @bind-Value="_dFile" Label="File contains" Variant="Variant.Outlined" Immediate="true" Clearable="true" />
+            <MudSelect T="string" @bind-Value="_dType" Label="Package type is" Variant="Variant.Outlined" Clearable="true">
+                @foreach (var t in PackageTypes.All)
                 {
-                    <span><strong>LCS Merge</strong> — AOSService contents + HotfixInstallationInfo.xml will be combined</span>
-                }
-                else
-                {
-                    <span><strong>UDE Merge</strong> — folder contents will be combined + ImportConfig.xml updated</span>
-                }
-            </MudAlert>
-        }
-        else
-        {
-            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">
-                <strong>Incompatible package types!</strong> Cannot merge LCS and Unified packages together.
-                Select packages of the same type.
-            </MudAlert>
-        }
-
-        @if (_mergeStrategy == "LCS" && _mergeConflicts.Count > 0)
-        {
-            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-                <strong>@_mergeConflicts.Count model(s)</strong> appear in more than one package with different versions. Choose what to keep in the merged package.
-            </MudAlert>
-            <MudText Typo="Typo.body2" Class="mb-2">Apply same action to all:</MudText>
-            <MudSelect @bind-Value="_mergeConflictActionForAll" Label="For all conflicting models" Variant="Variant.Outlined" Dense="true" Class="mb-3" Style="min-width: 280px;">
-                <MudSelectItem Value="@(-1)">Keep both (all variants)</MudSelectItem>
-                @for (var idx = 0; idx < _mergePackages.Count; idx++)
-                {
-                    var i = idx;
-                    <MudSelectItem Value="@i">Keep from package @(i + 1): @_mergePackages[i].Name</MudSelectItem>
+                    <MudSelectItem T="string" Value="@t">@t</MudSelectItem>
                 }
             </MudSelect>
-            <MudList T="LcsModelConflict" Dense="true" Class="mb-3" Style="max-height: 200px; overflow-y: auto;">
-                @foreach (var c in _mergeConflicts)
-                {
-                    <MudListItem T="LcsModelConflict">
-                        <MudStack Spacing="1">
-                            <MudText Typo="Typo.body2"><strong>@c.ModuleName</strong></MudText>
-                            @foreach (var v in c.Variants)
-                            {
-                                <MudText Typo="Typo.caption" Class="mud-secondary-text">
-                                    Package @(v.PackageIndex + 1): @string.Join(", ", v.FileNames) @(string.IsNullOrEmpty(v.Version) ? "" : $"({v.Version})")
-                                </MudText>
-                            }
-                        </MudStack>
-                    </MudListItem>
-                }
-            </MudList>
-        }
-
-        <MudText Typo="Typo.body2" Class="mb-3">
-            Merging @_mergePackages.Count packages:
-        </MudText>
-        <MudList T="string" Dense="true">
-            @foreach (var pkg in _mergePackages)
-            {
-                <MudListItem T="string" Icon="@Icons.Material.Filled.Inventory2" IconColor="Color.Primary">
-                    @pkg.Name
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
-                             Color="@PkgTypeColor(pkg.PackageType)" Class="ml-2">
-                        @pkg.PackageType
-                    </MudChip>
-                    <span class="mud-text-secondary ml-1">(@FormatSize(pkg.FileSizeBytes))</span>
-                </MudListItem>
-            }
-        </MudList>
-        <MudTextField @bind-Value="_mergeName" Label="Merged package name" Variant="Variant.Outlined"
-                      Class="mt-4" Required="true" Immediate="true" />
+            <MudText Typo="Typo.body2">Uploaded between</MudText>
+            <MudStack Row="true" Spacing="2">
+                <MudDatePicker @bind-Date="_dFrom" Label="Uploaded from (on or after)" Variant="Variant.Outlined" DateFormat="yyyy-MM-dd" Clearable="true" />
+                <MudDatePicker @bind-Date="_dTo" Label="Uploaded to (on or before)" Variant="Variant.Outlined" DateFormat="yyyy-MM-dd" Clearable="true" />
+            </MudStack>
+        </MudStack>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="@(() => _mergeDialogVisible = false)">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@ConfirmMerge"
-                   Disabled="@(string.IsNullOrWhiteSpace(_mergeName) || _merging || _mergeStrategy == null)"
-                   StartIcon="@Icons.Material.Filled.MergeType">
-            @if (_merging)
-            {
-                @("Merging...")
-            }
-            else if (_mergeStrategy != null)
-            {
-                @($"Merge ({_mergeStrategy})")
-            }
-            else
-            {
-                @("Merge")
-            }
-        </MudButton>
+        <MudButton OnClick="ClearFilter">Clear all</MudButton>
+        <MudButton OnClick="@(() => _filterDialogVisible = false)">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyFilter">Apply</MudButton>
     </DialogActions>
 </MudDialog>
+
+@* Merge dialog (extracted component owns strategy/conflicts/name and the merge call). *@
+<MergeDialog @bind-Visible="_mergeDialogVisible" SelectedPackages="_selectedForMerge" OnMerged="LoadData" />
 
 @* Edit package dialog (Name + URL) *@
 <MudDialog @bind-Visible="_editPackageDialogVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true })">
     <TitleContent>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudIcon Icon="@Icons.Material.Outlined.Edit" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">Edit Package</MudText>
+            <MudText Typo="Typo.h6">Edit package</MudText>
         </MudStack>
     </TitleContent>
     <DialogContent>
@@ -439,196 +446,18 @@
     </DialogActions>
 </MudDialog>
 
-@* Load from build dialog — Step 1: select build, Step 2: select artifacts *@
-<MudDialog @bind-Visible="_loadFromBuildVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true })">
-    <TitleContent>
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-            <MudIcon Icon="@Icons.Material.Filled.Build" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">Load package(s) from Azure DevOps build</MudText>
-            @if (_loadFromBuildStep == 2)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Info">Step 2: Artifacts</MudChip>
-            }
-            else
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Default">Step 1: Select build</MudChip>
-            }
-        </MudStack>
-    </TitleContent>
-    <DialogContent>
-        @if (_loadFromBuildStep == 1)
-        {
-                <MudStack Spacing="2">
-                <MudStack Row="true" Spacing="2">
-                    <MudTextField T="string" Value="@_buildOrg" ValueChanged="OnOrganizationInputChanged"
-                                 Label="Organization" Placeholder="org or build URL"
-                                 Variant="Variant.Outlined" Immediate="true" Style="min-width:140px" />
-                    <MudTextField @bind-Value="_buildProject" Label="Project" Variant="Variant.Outlined" Immediate="true" Style="min-width:200px" />
-                </MudStack>
-                @* PAT: saved or enter new *@
-                @if (_hasSavedPat && !_showPatField)
-                {
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                        <MudText Typo="Typo.body2">PAT: @_savedPatMasked</MudText>
-                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => { _showPatField = true; })">Change</MudButton>
-                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="@ClearSavedPat">Clear saved</MudButton>
-                    </MudStack>
-                }
-                @if (_showPatField || !_hasSavedPat)
-                {
-                    <MudTextField @bind-Value="_buildPat" Label="Personal Access Token (PAT)" Placeholder="PAT with Build (Read) scope"
-                                 Variant="Variant.Outlined" InputType="InputType.Password" Immediate="true"
-                                 Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock" />
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                        <MudCheckBox @bind-Value="_savePatChecked" T="bool" Label="Save PAT for next time" />
-                        @if (_hasSavedPat)
-                        {
-                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => { _showPatField = false; })">Use saved instead</MudButton>
-                        }
-                    </MudStack>
-                }
-                @if (!string.IsNullOrEmpty(_buildParseError))
-                {
-                    <MudAlert Severity="Severity.Error" Dense="true" CloseIconClicked="@(() => _buildParseError = "")">@_buildParseError</MudAlert>
-                }
-                <MudDivider />
-                <MudText Typo="Typo.subtitle2">Filters (optional)</MudText>
-                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
-                    <MudTextField @bind-Value="_filterPipelineName" Label="Pipeline name" Placeholder="Part of name"
-                                 Variant="Variant.Outlined" Immediate="true" Style="min-width:180px" Clearable="true" />
-                    <MudDatePicker @bind-Date="_filterDateFrom" Label="Date from" Variant="Variant.Outlined" DateFormat="yyyy-MM-dd" Clearable="true" />
-                    <MudDatePicker @bind-Date="_filterDateTo" Label="Date to" Variant="Variant.Outlined" DateFormat="yyyy-MM-dd" Clearable="true" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search"
-                               OnClick="@OnLoadBuilds" Disabled="@(_loadingBuilds || !HasEffectivePat())">
-                        @(_loadingBuilds ? "Loading..." : "Search builds")
-                    </MudButton>
-                </MudStack>
-                <MudAlert Severity="Severity.Info" Dense="true">
-                    Showing last 10 completed builds. Use filters (pipeline name, date) to find the build you need.
-                </MudAlert>
-                @if (_builds.Count > 0)
-                {
-                    <MudTable T="BuildInfo" Items="@_builds" Dense="true" Hover="true" Breakpoint="Breakpoint.None" Style="max-height:280px; overflow:auto">
-                        <HeaderContent>
-                            <MudTh>Build #</MudTh>
-                            <MudTh>Pipeline</MudTh>
-                            <MudTh>Project</MudTh>
-                            <MudTh>Result</MudTh>
-                            <MudTh>Finished</MudTh>
-                            <MudTh Style="width:100px">Action</MudTh>
-                        </HeaderContent>
-                        <RowTemplate>
-                            <MudTd DataLabel="Build #">@context.BuildNumber</MudTd>
-                            <MudTd DataLabel="Pipeline">@context.DefinitionName</MudTd>
-                            <MudTd DataLabel="Project">@context.ProjectName</MudTd>
-                            <MudTd DataLabel="Result">
-                                <MudChip T="string" Size="Size.Small" Color="@(context.Result == "succeeded" ? Color.Success : context.Result == "failed" ? Color.Error : Color.Default)">
-                                    @context.Result
-                                </MudChip>
-                            </MudTd>
-                            <MudTd DataLabel="Finished">@FormatBuildDate(context.FinishTime)</MudTd>
-                            <MudTd DataLabel="Action">
-                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
-                                           OnClick="@(() => SelectBuildAndLoadArtifacts(context))">
-                                    Select
-                                </MudButton>
-                            </MudTd>
-                        </RowTemplate>
-                    </MudTable>
-                }
-            </MudStack>
-        }
-        else
-        {
-            @* Step 2: artifacts for selected build *@
-            @if (_selectedBuild != null)
-            {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                    Build: <strong>@_selectedBuild.BuildNumber</strong> — @_selectedBuild.DefinitionName
-                </MudAlert>
-                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Class="mb-2"
-                           OnClick="@BackToBuildList">Back to build list</MudButton>
-            }
-            @if (_loadingArtifacts)
-            {
-                <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-3" />
-            }
-            @if (!string.IsNullOrEmpty(_buildParseError))
-            {
-                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3" CloseIconClicked="@(() => _buildParseError = "")">@_buildParseError</MudAlert>
-            }
-            @if (_buildArtifacts.Count > 0)
-            {
-                <MudText Typo="Typo.subtitle2" Class="mb-2">Select artifacts or files inside (up to 8 levels):</MudText>
-                <MudPaper Outlined="true" Class="pa-2 mb-2" Style="max-height:320px; overflow-y:auto">
-                    <MudTreeView T="string" Dense="true" Hover="true">
-                    <MudTreeViewItem Text="Artifacts" Expanded="true" CanExpand="true">
-                        <ChildContent>
-                            @foreach (var a in _buildArtifacts)
-                            {
-                                var artifactName = a.Name;
-                                var cacheCount = _artifactContentsCache.TryGetValue(artifactName, out var cachedList) ? cachedList.Count : 0;
-                                <MudTreeViewItem T="string" Value="@artifactName" CanExpand="true" @key="@($"{artifactName}-{cacheCount}")"
-                                                Expanded="@_expandedArtifacts.Contains(artifactName)"
-                                                ExpandedChanged="@(async (bool expanded) => await OnArtifactExpanded(artifactName, expanded))">
-                                    <Content>
-                                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                                            <span @onclick="@((_) => { })" @onclick:stopPropagation="true">
-                                                <MudIconButton Icon="@(_expandedArtifacts.Contains(artifactName) ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)"
-                                                              Size="Size.Small" OnClick="@(async () => await ToggleArtifactExpand(artifactName))"
-                                                              title="@(_expandedArtifacts.Contains(artifactName) ? "Collapse" : "Expand to see files")" />
-                                            </span>
-                                            <MudCheckBox T="bool" Value="@_selectedArtifactNames.Contains(artifactName)"
-                                                        ValueChanged="@(v => { if (v) _selectedArtifactNames.Add(artifactName); else _selectedArtifactNames.Remove(artifactName); StateHasChanged(); })" />
-                                            <MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Color="Color.Default" />
-                                            <MudText Typo="Typo.body2">@artifactName</MudText>
-                                        </MudStack>
-                                    </Content>
-                                    <ChildContent>
-                                        @if (_loadingContentsFor == artifactName)
-                                        {
-                                            <MudStack Row="true" AlignItems="AlignItems.Center" Class="pl-4"><MudProgressCircular Size="Size.Small" Indeterminate="true" /> <MudText Typo="Typo.body2">Loading...</MudText></MudStack>
-                                        }
-                                        else if (_artifactContentsCache.TryGetValue(artifactName, out var nodes) && nodes.Count > 0)
-                                        {
-                                            @foreach (var node in nodes.OrderBy(n => n.IsFolder ? 0 : 1).ThenBy(n => n.Name))
-                                            {
-                                                <ArtifactTreeNode ArtifactName="@artifactName" Node="node" SelectedKeys="_selectedArtifactNames"
-                                                                SelectionChanged="OnArtifactNodeSelectionChanged" />
-                                            }
-                                        }
-                                    </ChildContent>
-                                </MudTreeViewItem>
-                            }
-                        </ChildContent>
-                    </MudTreeViewItem>
-                    </MudTreeView>
-                </MudPaper>
-            }
-        }
-    </DialogContent>
-    <DialogActions>
-        @if (_loadFromBuildStep == 2)
-        {
-            <MudButton OnClick="@BackToBuildList">Back</MudButton>
-        }
-        <MudButton OnClick="@(() => _loadFromBuildVisible = false)">Cancel</MudButton>
-        @if (_loadFromBuildStep == 2)
-        {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
-                       OnClick="@OnDownloadFromBuildAndAdd"
-                       Disabled="@(_downloadingFromBuild || _selectedArtifactNames.Count == 0)">
-                @(_downloadingFromBuild ? "Downloading..." : "Download and add")
-            </MudButton>
-        }
-    </DialogActions>
-</MudDialog>
+@* Load from build dialog (extracted component; owns all build/PAT/artifact state). *@
+<LoadFromBuildDialog @bind-Visible="_loadFromBuildVisible" OnLoaded="OnBuildPackagesLoaded" />
 
 @* Hidden license file upload *@
 <MudFileUpload @ref="_licFileUpload" T="IReadOnlyList<IBrowserFile>" FilesChanged="@OnLicenseFilesSelected"
                Accept=".txt,.xml" Hidden="true" MaximumFileCount="20" />
 
 @code {
+    // Active table columns: selection checkbox + Name, File, Package type, Size, Uploaded, License, Actions.
+    // Keep in sync with the Active table's HeaderContent (used for the expanded-row colspan).
+    private const int ActiveColumnCount = 1 + 7;
+
     private MudTable<Package>? _table;
     private MudFileUpload<IReadOnlyList<IBrowserFile>>? _fileUpload;
     private MudFileUpload<IReadOnlyList<IBrowserFile>>? _licFileUpload;
@@ -641,9 +470,7 @@
     private HashSet<int> _expandedRows = new();
     private bool _loading = true;
     private bool _uploading;
-    private bool _merging;
     private bool _deleting;
-    private string _searchText = "";
     private string _uploadType = "Auto";
     private string _lastDetectedType = "";
     private int _packagesTabIndex = 0;
@@ -654,316 +481,17 @@
 
     private HashSet<int> _converting = new();
 
-    // Merge dialog
+    // Merge dialog (strategy/conflicts/name and the merge call live in MergeDialog)
     private bool _mergeDialogVisible;
-    private string _mergeName = "";
-    private string? _mergeStrategy;
-    private List<Package> _mergePackages = new();
-    private List<LcsModelConflict> _mergeConflicts = new();
-    /// <summary>-1 = keep both for all; 0,1,2,... = keep variant from that package index for all.</summary>
-    private int _mergeConflictActionForAll = -1;
 
-    // Load from build dialog
+    // Load from build dialog (state lives in LoadFromBuildDialog)
     private bool _loadFromBuildVisible;
-    private int _loadFromBuildStep = 1;
-    private string _buildPat = "";
-    private string _buildParseError = "";
-    private string _buildOrg = "";
-    private string _buildProject = "";
-    private int _buildId;
-    private List<BuildInfo> _builds = new();
-    private BuildInfo? _selectedBuild;
-    private List<BuildArtifactInfo> _buildArtifacts = new();
-    private HashSet<string> _selectedArtifactNames = new();
-    private Dictionary<string, List<ArtifactNode>> _artifactContentsCache = new();
-    private HashSet<string> _expandedArtifacts = new();
-    private string? _loadingContentsFor;
-    private bool _loadingArtifacts;
-    private bool _loadingBuilds;
-    private bool _downloadingFromBuild;
-    private bool _hasSavedPat;
-    private bool _showPatField;
-    private string _savedPatMasked = "";
-    private bool _savePatChecked;
-    private string _filterPipelineName = "";
-    private DateTime? _filterDateFrom;
-    private DateTime? _filterDateTo;
-    private void OnOrganizationInputChanged(string value)
-    {
-        var url = (value ?? "").Trim();
-        if ((url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            && (url.Contains("visualstudio.com", StringComparison.OrdinalIgnoreCase) || url.Contains("dev.azure.com", StringComparison.OrdinalIgnoreCase))
-            && url.Contains("_build", StringComparison.OrdinalIgnoreCase)
-            && AzureDevOpsBuildService.TryParseBuildUrl(url, out var org, out var project, out _))
-        {
-            _buildOrg = org;
-            _buildProject = project;
-            _buildParseError = "";
-        }
-        else
-        {
-            _buildOrg = value ?? "";
-        }
-        InvokeAsync(StateHasChanged);
-    }
 
-    private void OpenLoadFromBuildDialog()
-    {
-        _loadFromBuildStep = 1;
-        _buildOrg = SettingsSvc.AzureDevOpsOrganization ?? "";
-        _buildProject = SettingsSvc.AzureDevOpsProject ?? "";
-        _buildPat = "";
-        _buildParseError = "";
-        _builds.Clear();
-        _selectedBuild = null;
-        _buildArtifacts.Clear();
-        _selectedArtifactNames.Clear();
-        _filterPipelineName = "";
-        _filterDateFrom = null;
-        _filterDateTo = null;
-        _hasSavedPat = !string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted);
-        _showPatField = false;
-        _savePatChecked = false;
-        try
-        {
-            _savedPatMasked = _hasSavedPat ? SecretSvc.MaskSecret(SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted)) : "";
-        }
-        catch { _savedPatMasked = "****"; }
-        _loadFromBuildVisible = true;
-    }
+    private void OpenLoadFromBuildDialog() => _loadFromBuildVisible = true;
 
-    private string? GetEffectivePat()
+    private async Task OnBuildPackagesLoaded(int added)
     {
-        if (!string.IsNullOrWhiteSpace(_buildPat)) return _buildPat.Trim();
-        if (!_hasSavedPat || string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted)) return null;
-        try { return SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted); }
-        catch { return null; }
-    }
-
-    private bool HasEffectivePat() => !string.IsNullOrEmpty(GetEffectivePat());
-
-    private void ClearSavedPat()
-    {
-        SettingsSvc.SaveAzureDevOpsSettings("", null, null);
-        _hasSavedPat = false;
-        _savedPatMasked = "";
-        _buildPat = "";
-        _showPatField = true;
-        StateHasChanged();
-    }
-
-    private static string FormatBuildDate(string finishTime)
-    {
-        if (string.IsNullOrEmpty(finishTime)) return "";
-        if (DateTime.TryParse(finishTime, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
-            return dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-        return finishTime;
-    }
-
-    private async Task OnLoadBuilds()
-    {
-        var pat = GetEffectivePat();
-        if (string.IsNullOrEmpty(pat) || string.IsNullOrWhiteSpace(_buildOrg) || string.IsNullOrWhiteSpace(_buildProject))
-        {
-            _buildParseError = "Enter Organization, Project, and PAT (or use saved PAT).";
-            return;
-        }
-        _buildParseError = "";
-        _loadingBuilds = true;
-        StateHasChanged();
-        try
-        {
-            var minTime = _filterDateFrom.HasValue ? (DateTime?)_filterDateFrom.Value.Date : null;
-            var maxTime = _filterDateTo.HasValue ? (DateTime?)_filterDateTo.Value.Date.AddDays(1).AddTicks(-1) : null;
-            _builds = await BuildService.ListBuildsAsync(_buildOrg.Trim(), _buildProject.Trim(), pat, top: 10,
-                definitionIds: null, definitionNameFilter: string.IsNullOrWhiteSpace(_filterPipelineName) ? null : _filterPipelineName.Trim(),
-                minTime: minTime, maxTime: maxTime);
-            if (_builds.Count == 0)
-                Snackbar.Add("No completed builds found. Try different filters.", Severity.Info);
-            if (_savePatChecked && !string.IsNullOrWhiteSpace(_buildPat))
-            {
-                SettingsSvc.SaveAzureDevOpsSettings(SecretSvc.Encrypt(_buildPat.Trim()), _buildOrg.Trim(), _buildProject.Trim());
-                _hasSavedPat = true;
-                _savedPatMasked = SecretSvc.MaskSecret(_buildPat.Trim());
-                _showPatField = false;
-                _savePatChecked = false;
-                Snackbar.Add("PAT and project saved.", Severity.Success);
-            }
-        }
-        catch (Exception ex)
-        {
-            _buildParseError = ex.Message;
-            _builds.Clear();
-        }
-        finally
-        {
-            _loadingBuilds = false;
-            StateHasChanged();
-        }
-    }
-
-    private async Task SelectBuildAndLoadArtifacts(BuildInfo build)
-    {
-        var pat = GetEffectivePat();
-        if (string.IsNullOrEmpty(pat)) return;
-        _selectedBuild = build;
-        _buildId = build.Id;
-        _buildParseError = "";
-        _loadingArtifacts = true;
-        _loadFromBuildStep = 2;
-        StateHasChanged();
-        try
-        {
-            _buildArtifacts = await BuildService.ListArtifactsAsync(_buildOrg, _buildProject, build.Id, pat);
-            _selectedArtifactNames.Clear();
-            if (_buildArtifacts.Count == 0)
-                Snackbar.Add("No artifacts in this build.", Severity.Info);
-        }
-        catch (Exception ex)
-        {
-            _buildParseError = ex.Message;
-            _buildArtifacts.Clear();
-        }
-        finally
-        {
-            _loadingArtifacts = false;
-            StateHasChanged();
-        }
-    }
-
-    private void BackToBuildList()
-    {
-        _loadFromBuildStep = 1;
-        _selectedBuild = null;
-        _buildArtifacts.Clear();
-        _selectedArtifactNames.Clear();
-        _artifactContentsCache.Clear();
-        _expandedArtifacts.Clear();
-        _loadingContentsFor = null;
-        _buildParseError = "";
-        StateHasChanged();
-    }
-
-    private async Task ToggleArtifactExpand(string artifactName)
-    {
-        await OnArtifactExpanded(artifactName, !_expandedArtifacts.Contains(artifactName));
-    }
-
-    private async Task OnArtifactExpanded(string artifactName, bool expanded)
-    {
-        if (expanded)
-            _expandedArtifacts.Add(artifactName);
-        else
-            _expandedArtifacts.Remove(artifactName);
-        if (expanded && !_artifactContentsCache.ContainsKey(artifactName))
-        {
-            var pat = GetEffectivePat();
-            if (string.IsNullOrEmpty(pat)) return;
-            _loadingContentsFor = artifactName;
-            StateHasChanged();
-            try
-            {
-                var nodes = await BuildService.GetArtifactContentsAsync(_buildOrg, _buildProject, _buildId, artifactName, pat, maxDepth: 8);
-                _artifactContentsCache[artifactName] = nodes;
-            }
-            catch (Exception ex)
-            {
-                Snackbar.Add($"Could not load contents of '{artifactName}': {ex.Message}", Severity.Warning);
-                _artifactContentsCache[artifactName] = new List<ArtifactNode>();
-            }
-            finally
-            {
-                _loadingContentsFor = null;
-                StateHasChanged();
-            }
-        }
-        StateHasChanged();
-    }
-
-    private async Task OnArtifactNodeSelectionChanged((string key, bool selected) evt)
-    {
-        if (evt.selected)
-            _selectedArtifactNames.Add(evt.key);
-        else
-            _selectedArtifactNames.Remove(evt.key);
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private async Task OnDownloadFromBuildAndAdd()
-    {
-        var toDownload = _selectedArtifactNames.ToList();
-        if (toDownload.Count == 0) return;
-        var pat = GetEffectivePat();
-        if (string.IsNullOrEmpty(pat)) { Snackbar.Add("PAT is required.", Severity.Warning); return; }
-        _downloadingFromBuild = true;
-        StateHasChanged();
-        var added = 0;
-        var fail = 0;
-        try
-        {
-            var devOpsUrl = $"https://dev.azure.com/{Uri.EscapeDataString(_buildOrg)}/{Uri.EscapeDataString(_buildProject)}/_build/results?buildId={_buildId}";
-            try
-            {
-                var workItems = await BuildService.GetBuildWorkItemsRefsAsync(_buildOrg, _buildProject, _buildId, pat, top: 1);
-                if (workItems.Count > 0 && !string.IsNullOrEmpty(workItems[0].Url))
-                    devOpsUrl = workItems[0].Url;
-            }
-            catch { /* fallback to build URL */ }
-            foreach (var key in toDownload)
-            {
-                try
-                {
-                    Stream stream;
-                    string fileName;
-                    var pipe = key.IndexOf('|');
-                    if (pipe >= 0)
-                    {
-                        var artifactName = key[..pipe];
-                        var relativePath = key[(pipe + 1)..];
-                        var isFolder = relativePath.EndsWith("/");
-                        if (isFolder)
-                            relativePath = relativePath.TrimEnd('/');
-                        if (isFolder)
-                        {
-                            stream = await BuildService.DownloadArtifactFolderAsZipAsync(_buildOrg, _buildProject, _buildId, artifactName, relativePath, pat);
-                            var folderName = Path.GetFileName(relativePath.TrimEnd('/'));
-                            if (string.IsNullOrEmpty(folderName)) folderName = relativePath.Replace("/", "_");
-                            fileName = folderName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? folderName : folderName + ".zip";
-                        }
-                        else
-                        {
-                            stream = await BuildService.DownloadArtifactEntryAsync(_buildOrg, _buildProject, _buildId, artifactName, relativePath, pat);
-                            fileName = Path.GetFileName(relativePath);
-                            if (string.IsNullOrEmpty(fileName)) fileName = key.Replace("|", "_") + ".zip";
-                        }
-                    }
-                    else
-                    {
-                        stream = await BuildService.DownloadArtifactAsync(_buildOrg, _buildProject, _buildId, key, pat);
-                        fileName = key.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? key : key + ".zip";
-                    }
-                    await using (stream)
-                        await PkgService.UploadAsync(fileName, stream, devOpsTaskUrl: devOpsUrl);
-                    added++;
-                }
-                catch (Exception ex)
-                {
-                    fail++;
-                    Snackbar.Add($"'{key}': {ex.Message}", Severity.Error);
-                }
-            }
-            if (added > 0)
-            {
-                Snackbar.Add(added == 1 ? "1 package added from build." : $"{added} packages added from build.", Severity.Success);
-                _loadFromBuildVisible = false;
-                await LoadData();
-            }
-        }
-        finally
-        {
-            _downloadingFromBuild = false;
-            StateHasChanged();
-        }
+        if (added > 0) await LoadData();
     }
 
     private async Task OpenFilePicker()
@@ -992,7 +520,22 @@
         }
     }
 
-    public void Dispose() => _dotNetRef?.Dispose();
+    public async ValueTask DisposeAsync()
+    {
+        if (_dropZoneJs != null)
+        {
+            try
+            {
+                await _dropZoneJs.InvokeVoidAsync("disposeDropZone", "packages-drop-zone");
+                await _dropZoneJs.DisposeAsync();
+            }
+            catch (Exception) { /* circuit already gone */ }
+            _dropZoneJs = null;
+        }
+        _dotNetRef?.Dispose();
+    }
+
+    private void ClearSelection() => _selectedForMerge.Clear();
 
     private async Task LoadData()
     {
@@ -1003,13 +546,67 @@
         _loading = false;
     }
 
-    // ===== Filter =====
+    // ===== Advanced filter (no quick filter: every condition names column + operator) =====
+    // Applied state (used by both Active and Archive tables).
+    private string _fName = "";
+    private string _fFile = "";
+    private string? _fType;
+    private DateTime? _fUploadedFrom;
+    private DateTime? _fUploadedTo;
+    // Draft state edited inside the dialog; copied to applied state on "Apply".
+    private bool _filterDialogVisible;
+    private string _dName = "";
+    private string _dFile = "";
+    private string? _dType;
+    private DateTime? _dFrom;
+    private DateTime? _dTo;
+
+    private bool HasActiveFilter =>
+        !string.IsNullOrWhiteSpace(_fName) || !string.IsNullOrWhiteSpace(_fFile) || _fType != null
+        || _fUploadedFrom.HasValue || _fUploadedTo.HasValue;
+
     private bool FilterFunc(Package p)
     {
-        if (string.IsNullOrWhiteSpace(_searchText)) return true;
-        return p.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-            || p.OriginalFileName.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-            || p.PackageType.Contains(_searchText, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(_fName) && !(p.Name ?? "").Contains(_fName.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrWhiteSpace(_fFile) && !(p.OriginalFileName ?? "").Contains(_fFile.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (_fType != null && !string.Equals(p.PackageType, _fType, StringComparison.OrdinalIgnoreCase)) return false;
+        // Compare in UTC so the "Uploaded between" filter matches the UTC dates shown in the table.
+        var uploaded = (p.UploadedAt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(p.UploadedAt, DateTimeKind.Utc)
+            : p.UploadedAt.ToUniversalTime());
+        if (_fUploadedFrom.HasValue && uploaded.Date < _fUploadedFrom.Value.Date) return false;
+        if (_fUploadedTo.HasValue && uploaded.Date > _fUploadedTo.Value.Date) return false;
+        return true;
+    }
+
+    private void OpenFilterDialog()
+    {
+        _dName = _fName; _dFile = _fFile; _dType = _fType; _dFrom = _fUploadedFrom; _dTo = _fUploadedTo;
+        _filterDialogVisible = true;
+    }
+
+    private void ApplyFilter()
+    {
+        _fName = _dName; _fFile = _dFile; _fType = _dType; _fUploadedFrom = _dFrom; _fUploadedTo = _dTo;
+        _filterDialogVisible = false;
+    }
+
+    private void ClearFilter()
+    {
+        _fName = ""; _fFile = ""; _fType = null; _fUploadedFrom = null; _fUploadedTo = null;
+        _dName = ""; _dFile = ""; _dType = null; _dFrom = null; _dTo = null;
+        _filterDialogVisible = false;
+    }
+
+    private string FilterSummary()
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_fName)) parts.Add($"Name contains \"{_fName.Trim()}\"");
+        if (!string.IsNullOrWhiteSpace(_fFile)) parts.Add($"File contains \"{_fFile.Trim()}\"");
+        if (_fType != null) parts.Add($"Package type is {_fType}");
+        if (_fUploadedFrom.HasValue || _fUploadedTo.HasValue)
+            parts.Add($"Uploaded between {(_fUploadedFrom.HasValue ? _fUploadedFrom.Value.ToString("yyyy-MM-dd") : "any")} and {(_fUploadedTo.HasValue ? _fUploadedTo.Value.ToString("yyyy-MM-dd") : "any")}");
+        return string.Join("; ", parts);
     }
 
     // ===== Expand/Collapse =====
@@ -1049,7 +646,7 @@
             for (var i = 0; i < zipFiles.Count; i++)
             {
                 var file = zipFiles[i];
-                _uploadProgress = total > 1 ? $"Uploading {i + 1}/{total}..." : "Uploading...";
+                _uploadProgress = total > 1 ? $"Uploading {i + 1}/{total}: {file.Name}" : $"Uploading: {file.Name}";
                 StateHasChanged();
                 try
                 {
@@ -1065,11 +662,18 @@
                     Snackbar.Add($"'{file.Name}': {ex.Message}", Severity.Error);
                 }
             }
+            if (zipFiles.Count < files.Count)
+            {
+                var ignored = files.Count - zipFiles.Count;
+                Snackbar.Add($"{ignored} non-zip {(ignored == 1 ? "file was" : "files were")} ignored.", Severity.Info);
+            }
             if (done > 0)
             {
-                Snackbar.Add(done == 1 ? $"Uploaded 1 package." : $"Uploaded {done} package(s).", Severity.Success);
+                Snackbar.Add(done == 1 ? "Uploaded 1 package." : $"Uploaded {done} packages.", Severity.Success);
                 await LoadData();
             }
+            if (failed > 0)
+                Snackbar.Add(failed == 1 ? "1 upload failed." : $"{failed} uploads failed.", Severity.Error);
         }
         finally
         {
@@ -1085,6 +689,14 @@
     [JSInvokable]
     public object GetUploadOptions() => new { packageType = _uploadType ?? "Auto" };
 
+    [JSInvokable]
+    public void SetDropZoneProgress(string text)
+    {
+        _uploading = true;
+        _uploadProgress = text;
+        StateHasChanged();
+    }
+
     private async Task LoadArchivedData()
     {
         _loadingArchive = true;
@@ -1093,53 +705,28 @@
     }
 
     [JSInvokable]
-    public async Task OnDropZoneUploadComplete(int successCount, int failCount)
+    public async Task OnDropZoneUploadComplete(int successCount, int failCount, string failures, int ignoredCount)
     {
+        _uploading = false;
+        _uploadProgress = "";
+        if (ignoredCount > 0)
+            Snackbar.Add($"{ignoredCount} non-zip {(ignoredCount == 1 ? "file was" : "files were")} ignored.", Severity.Info);
         if (successCount > 0)
         {
             Snackbar.Add(successCount == 1 ? "1 package uploaded." : $"{successCount} packages uploaded.", Severity.Success);
             await LoadData();
         }
         if (failCount > 0)
-            Snackbar.Add($"{failCount} upload(s) failed.", Severity.Error);
+        {
+            foreach (var line in (failures ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Snackbar.Add(line, Severity.Error);
+            Snackbar.Add(failCount == 1 ? "1 upload failed." : $"{failCount} uploads failed.", Severity.Error);
+        }
         StateHasChanged();
     }
 
-    // ===== Merge =====
-    private void MergeSelected()
-    {
-        _mergePackages = _selectedForMerge.OrderBy(p => p.UploadedAt).ToList();
-        _mergeStrategy = MergeService.DetectMergeStrategy(_mergePackages);
-        _mergeConflicts = MergeService.GetMergeConflicts(_mergePackages);
-        _mergeConflictActionForAll = -1;
-        _mergeName = $"Merged_{string.Join("_", _mergePackages.Select(p => p.Name.Replace(" ", "")))}";
-        if (_mergeName.Length > 100)
-            _mergeName = $"Merged_{DateTime.UtcNow:yyyyMMdd_HHmmss}";
-        _mergeDialogVisible = true;
-    }
-
-    private async Task ConfirmMerge()
-    {
-        if (string.IsNullOrWhiteSpace(_mergeName)) return;
-        List<LcsModelConflictResolution>? resolutions = null;
-        if (_mergeConflicts.Count > 0 && _mergeConflictActionForAll >= 0)
-        {
-            resolutions = _mergeConflicts
-                .Select(c => new LcsModelConflictResolution { ModuleName = c.ModuleName, KeepPackageIndex = _mergeConflictActionForAll })
-                .ToList();
-        }
-        _merging = true;
-        StateHasChanged();
-        try
-        {
-            await MergeSvc.MergePackagesAsync(_mergePackages, _mergeName.Trim(), null, resolutions);
-            Snackbar.Add("Packages merged successfully!", Severity.Success);
-            _mergeDialogVisible = false;
-            await LoadData();
-        }
-        catch (Exception ex) { Snackbar.Add($"Merge failed: {ex.Message}", Severity.Error); }
-        finally { _merging = false; }
-    }
+    // ===== Merge ===== (the merge plan and the merge call live in MergeDialog)
+    private void MergeSelected() => _mergeDialogVisible = true;
 
     // ===== Download =====
     private async Task DownloadPackage(Package pkg)
@@ -1152,13 +739,18 @@
     private async Task ConvertToUnified(Package pkg)
     {
         if (_converting.Contains(pkg.Id)) return;
+        var confirmed = await DialogService.ShowMessageBox(
+            "Convert to Unified package",
+            $"Creates a new stored Unified package from '{pkg.Name}'. The original LCS package stays in the list.",
+            yesText: "Convert", cancelText: "Cancel");
+        if (confirmed != true) return;
         _converting.Add(pkg.Id);
         StateHasChanged();
         try
         {
-            Snackbar.Add($"Converting '{pkg.Name}' to Unified...", Severity.Info);
+            Snackbar.Add($"Converting '{pkg.Name}' to Unified package...", Severity.Info);
             var result = await PkgService.ConvertToUnifiedAsync(pkg, msg => _logger_ConvertLog(msg));
-            Snackbar.Add($"Converted: '{result.Name}' ({FormatSize(result.FileSizeBytes)})", Severity.Success);
+            Snackbar.Add($"Converted: '{result.Name}' ({SizeDisplay.Format(result.FileSizeBytes)})", Severity.Success);
             await LoadData();
         }
         catch (Exception ex)
@@ -1181,7 +773,7 @@
         {
             Snackbar.Add($"Converting '{pkg.Name}' to LCS...", Severity.Info);
             var result = await PkgService.ConvertToLcsAsync(pkg, msg => _logger_ConvertLog(msg));
-            Snackbar.Add($"Converted: '{result.Name}' ({FormatSize(result.FileSizeBytes)})", Severity.Success);
+            Snackbar.Add($"Converted: '{result.Name}' ({SizeDisplay.Format(result.FileSizeBytes)})", Severity.Success);
             await LoadData();
         }
         catch (Exception ex)
@@ -1198,6 +790,14 @@
     private async Task ConvertAndDownload(Package pkg, string targetFormat)
     {
         if (_converting.Contains(pkg.Id)) return;
+        if (targetFormat != "LCS")
+        {
+            var confirmed = await DialogService.ShowMessageBox(
+                "Download as Unified package",
+                $"Converts '{pkg.Name}' to Unified and downloads a copy. The converted copy is also stored as a new package; the original LCS package stays.",
+                yesText: "Convert and download", cancelText: "Cancel");
+            if (confirmed != true) return;
+        }
         _converting.Add(pkg.Id);
         StateHasChanged();
         try
@@ -1278,8 +878,13 @@
 
     private async Task DeletePackagePermanently(Package pkg)
     {
-        var ok = await DialogService.ShowMessageBox("Delete permanently", $"Permanently delete '{pkg.Name}'? This cannot be undone.", yesText: "Delete", cancelText: "Cancel");
-        if (ok != true) return;
+        var ok = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+            title: "Delete permanently",
+            message: "This cannot be undone.",
+            impact: new[] { $"Permanently deletes archived package '{pkg.Name}' ({SizeDisplay.Format(pkg.FileSizeBytes)})", "Removes its stored file from the server" },
+            confirmText: "Delete permanently",
+            confirmColor: Color.Error);
+        if (!ok) return;
         try
         {
             await PkgService.DeleteAsync(pkg.Id);
@@ -1343,7 +948,7 @@
             }
 
             await PkgService.InjectLicenseFilesAsync(pkgId, licenseFiles);
-            Snackbar.Add($"{licenseFiles.Count} license file(s) uploaded.", Severity.Success);
+            Snackbar.Add($"{licenseFiles.Count} license {(licenseFiles.Count == 1 ? "file" : "files")} uploaded.", Severity.Success);
             await LoadData();
         }
         catch (Exception ex)
@@ -1366,7 +971,7 @@
             await LoadData();
             StateHasChanged();
             Snackbar.Add(count > 0
-                ? $"License info updated: {count} file(s) found."
+                ? $"License info updated: {count} {(count == 1 ? "file" : "files")} found."
                 : "License info updated. No license files found in package.",
                 count > 0 ? Severity.Success : Severity.Info);
         }
@@ -1380,23 +985,74 @@
     private async Task ConfirmDeleteSelected()
     {
         if (_selectedForMerge.Count == 0) return;
-        var result = await DialogService.ShowMessageBox("Delete packages",
-            $"Delete {_selectedForMerge.Count} selected package(s)? This cannot be undone.", yesText: "Delete", cancelText: "Cancel");
-        if (result != true) return;
         _deleting = true;
         StateHasChanged();
         try
         {
-            var ids = _selectedForMerge.Select(p => p.Id).ToList();
-            foreach (var id in ids)
+            // Same deployment-usage check as single delete (GetPackageUsageAsync), per package.
+            var deletable = new List<Package>();
+            var blocked = new List<(Package Pkg, int Count, List<string> Envs)>();
+            foreach (var pkg in _selectedForMerge.ToList())
             {
-                try { await PkgService.DeleteAsync(id); } catch { /* skip if already gone */ }
+                var (count, envs) = await PkgService.GetPackageUsageAsync(pkg.Id);
+                if (count > 0) blocked.Add((pkg, count, envs));
+                else deletable.Add(pkg);
             }
-            Snackbar.Add($"{ids.Count} package(s) deleted.", Severity.Info);
+
+            if (deletable.Count == 0)
+            {
+                Snackbar.Add($"Nothing deleted: {(blocked.Count == 1 ? "the selected package is" : $"all {blocked.Count} selected packages are")} used in deployments. Delete those deployments first.", Severity.Warning);
+                return;
+            }
+
+            var impact = new List<string>();
+            foreach (var p in deletable.Take(8))
+                impact.Add($"Deletes '{p.Name}' ({p.PackageType}, {SizeDisplay.Format(p.FileSizeBytes)}) and its stored file");
+            if (deletable.Count > 8)
+                impact.Add($"...and {deletable.Count - 8} more {(deletable.Count - 8 == 1 ? "package" : "packages")}");
+            foreach (var b in blocked.Take(8))
+                impact.Add($"Skipped, in use: '{b.Pkg.Name}' ({b.Count} {(b.Count == 1 ? "deployment" : "deployments")}; environments: {string.Join(", ", b.Envs.Take(3))}{(b.Envs.Count > 3 ? "..." : "")})");
+            if (blocked.Count > 8)
+                impact.Add($"...and {blocked.Count - 8} more skipped {(blocked.Count - 8 == 1 ? "package" : "packages")} in use");
+
+            var confirmed = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+                title: deletable.Count == 1 ? "Delete 1 package" : $"Delete {deletable.Count} packages",
+                message: blocked.Count > 0
+                    ? "This cannot be undone. Packages used in deployments will be skipped."
+                    : "This cannot be undone.",
+                impact: impact,
+                confirmText: "Delete",
+                confirmColor: Color.Error);
+            if (!confirmed) return;
+
+            var deleted = 0;
+            var failed = new List<string>();
+            foreach (var pkg in deletable)
+            {
+                try
+                {
+                    await PkgService.DeleteAsync(pkg.Id);
+                    deleted++;
+                }
+                catch (Exception ex)
+                {
+                    failed.Add($"'{pkg.Name}': {ex.Message}");
+                }
+            }
+
+            var summary = $"Deleted {deleted}, skipped {blocked.Count} in use";
+            if (failed.Count > 0) summary += $", {failed.Count} failed";
+            Snackbar.Add(summary + ".", failed.Count > 0 ? Severity.Error : blocked.Count > 0 ? Severity.Warning : Severity.Success);
+            foreach (var f in failed)
+                Snackbar.Add($"Delete failed {f}", Severity.Error);
             _selectedForMerge.Clear();
             await LoadData();
         }
-        finally { _deleting = false; }
+        finally
+        {
+            _deleting = false;
+            StateHasChanged();
+        }
     }
 
     private async Task DeletePackage(Package pkg)
@@ -1418,25 +1074,26 @@
                   "You must delete all related deployments before you can delete this package.";
 
             await DialogService.ShowMessageBox(
-                "Cannot Delete Package",
+                "Cannot delete package",
                 message,
                 yesText: "OK");
             return;
         }
 
         // Package is not used, confirm deletion
-        var result = await DialogService.ShowMessageBox(
-            "Delete Package",
-            $"Are you sure you want to delete '{pkg.Name}'?\n\nThis action cannot be undone.",
-            yesText: "Delete",
-            cancelText: "Cancel");
+        var result = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+            title: "Delete package",
+            message: "This cannot be undone.",
+            impact: new[] { $"Deletes '{pkg.Name}' ({pkg.PackageType}, {SizeDisplay.Format(pkg.FileSizeBytes)})", "Removes its stored file from the server" },
+            confirmText: "Delete",
+            confirmColor: Color.Error);
 
-        if (result == true)
+        if (result)
         {
             try
             {
                 await PkgService.DeleteAsync(pkg.Id);
-                Snackbar.Add("Package deleted successfully.", Severity.Success);
+                Snackbar.Add("Package deleted.", Severity.Success);
                 await LoadData();
             }
             catch (Exception ex)
@@ -1444,26 +1101,5 @@
                 Snackbar.Add($"Failed to delete package: {ex.Message}", Severity.Error);
             }
         }
-    }
-
-    // ===== Helpers =====
-    private static Color PkgTypeColor(string type)
-    {
-        // W2.4 (EPIC-UI-OVERLAP-FIX): kept in sync with Deploy.razor's
-        // PkgTypeColor — Merged → Warning (synthetic, double-check),
-        // Unified → Success (deploy-ready), Other → Warning (unknown
-        // shape, may not deploy), LCS → Default (raw input format).
-        if (type == "Merged") return Color.Warning;
-        if (type == "Unified") return Color.Success;
-        if (type == "Other") return Color.Warning;
-        return Color.Default; // LCS
-    }
-
-    private static string FormatSize(long b)
-    {
-        if (b < 1024) return $"{b} B";
-        if (b < 1024 * 1024) return $"{b / 1024.0:F1} KB";
-        if (b < 1024L * 1024 * 1024) return $"{b / 1024.0 / 1024.0:F1} MB";
-        return $"{b / 1024.0 / 1024.0 / 1024.0:F2} GB";
     }
 }

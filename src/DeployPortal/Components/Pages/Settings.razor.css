@@ -1,0 +1,20 @@
+.dp-break-all {
+    word-break: break-all;
+}
+
+.dp-max-w-200 {
+    max-width: 200px;
+}
+
+.dp-save-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    background-color: var(--mud-palette-surface);
+    color: var(--mud-palette-text-primary);
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: var(--mud-default-borderradius);
+    box-shadow: var(--mud-elevation-4);
+}

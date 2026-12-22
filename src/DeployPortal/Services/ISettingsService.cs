@@ -21,6 +21,18 @@ public interface ISettingsService
     bool VerifyOrganizationFriendlyNameOnDeploy { get; }
     /// <summary>When true, run pac package show before deploy to detect FO host busy (ExternalOrchestration).</summary>
     bool VerifyFoHostReadyOnDeploy { get; }
+    /// <summary>
+    /// Wall-clock limit in minutes for a single <c>pac package deploy</c>. On expiry the pac process is
+    /// killed and the deployment is judged NeedsReview (outcome unknown). 0 or negative = no timeout.
+    /// Default 240.
+    /// </summary>
+    int DeployTimeoutMinutes { get; }
+    /// <summary>
+    /// When the pre-deploy FO host probe finds the Application Host busy (ExternalOrchestration etc.),
+    /// keep re-probing for up to this many minutes before giving up, instead of failing on the first
+    /// probe. 0 or negative = fail fast (no waiting). Default 15. Requires VerifyFoHostReadyOnDeploy.
+    /// </summary>
+    int FoHostReadyWaitMinutes { get; }
     string AzureDevOpsOrganization { get; }
     string AzureDevOpsProject { get; }
     string AzureDevOpsPatEncrypted { get; }
@@ -29,6 +41,9 @@ public interface ISettingsService
 
     /// <summary>Maximum number of concurrent deployments (1–20). Stored in database. Default: 2.</summary>
     int MaxConcurrentDeployments { get; }
+
+    /// <summary>Raised after settings were persisted successfully (outside the internal lock). Handlers may run on any thread.</summary>
+    event Action? SettingsChanged;
 
     List<SettingsService.ToolStatus> ValidateTools();
     string GetEffectivePacPath();

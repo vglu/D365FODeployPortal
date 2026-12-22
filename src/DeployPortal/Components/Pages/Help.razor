@@ -1,0 +1,208 @@
+@page "/help"
+
+<PageTitle>Help</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-4">Help</MudText>
+
+@* ===== DEPLOYMENT INFO ===== *@
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudIcon Icon="@Icons.Material.Filled.Info" Color="Color.Primary" />
+        <MudText Typo="Typo.h6">Deployment Info</MudText>
+    </MudStack>
+
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+        To run this application on another computer, you need:
+    </MudAlert>
+
+    <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+        <tbody>
+            <tr>
+                <td class="dp-col-label"><strong>.NET Runtime</strong></td>
+                <td>
+                    @System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+                    <MudText Typo="Typo.caption" Color="Color.Default">
+                        Self-contained publish bundles runtime automatically
+                    </MudText>
+                </td>
+            </tr>
+            <tr>
+                <td><strong>ModelUtil.exe</strong></td>
+                <td>
+                    <strong>Optional</strong> — only needed if "ModelUtil" converter engine is selected
+                    <MudText Typo="Typo.caption" Color="Color.Default">
+                        Built-in converter handles LCS → Unified conversion without ModelUtil
+                    </MudText>
+                </td>
+            </tr>
+            <tr>
+                <td><strong>PAC CLI</strong></td>
+                <td>
+                    <code>dotnet tool install --global Microsoft.PowerApps.CLI.Tool</code>
+                    <MudText Typo="Typo.caption" Color="Color.Default">
+                        Or install via VS Code Power Platform extension
+                    </MudText>
+                </td>
+            </tr>
+            <tr>
+                <td><strong>Application files</strong></td>
+                <td>
+                    Base directory: <code>@AppContext.BaseDirectory</code>
+                </td>
+            </tr>
+            <tr>
+                <td><strong>Settings file</strong></td>
+                <td>
+                    <code>usersettings.json</code> in the application directory
+                    <MudText Typo="Typo.caption" Color="Color.Default">
+                        Overrides appsettings.json — portable with the application
+                    </MudText>
+                </td>
+            </tr>
+        </tbody>
+    </MudSimpleTable>
+</MudPaper>
+
+@* ===== GETTING STARTED GUIDE ===== *@
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Color="Color.Primary" />
+        <MudText Typo="Typo.h6">Getting Started</MudText>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-4">
+        Follow these steps to set up and deploy your first D365FO package.
+    </MudText>
+
+    <MudTimeline TimelineAlign="TimelineAlign.Start" TimelinePosition="TimelinePosition.Start">
+        @* Step 1 *@
+        <MudTimelineItem Color="Color.Primary" Size="Size.Medium" Variant="Variant.Filled">
+            <ItemDot>
+                <span class="dp-step-number">1</span>
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.Settings" Size="Size.Small" Color="Color.Primary" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Configure settings</MudText>
+                    <MudButton Href="/settings" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Settings">Open settings</MudButton>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    Verify the tool status on the Settings page. Ensure <strong>PAC CLI</strong> is installed and detected.
+                    Choose your preferred <strong>converter engine</strong> (Built-in recommended).
+                    Storage paths are pre-configured but can be customized if needed.
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+
+        @* Step 2 *@
+        <MudTimelineItem Color="Color.Warning" Size="Size.Medium" Variant="Variant.Filled">
+            <ItemDot>
+                <span class="dp-step-number">2</span>
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.Key" Size="Size.Small" Color="Color.Warning" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Create a service principal</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    A service principal in Entra ID is required for PAC CLI to authenticate
+                    to Power Platform without a browser. Go to
+                    <MudLink Href="/environments" Typo="Typo.body2"><strong>Environments</strong></MudLink>
+                    and click <strong>SP Setup Guide</strong> for step-by-step instructions or an automation script.
+                </MudText>
+                <MudText Typo="Typo.caption" Color="Color.Default" Class="mt-1">
+                    Requires: Global Admin or Application Admin in Entra ID
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+
+        @* Step 3 *@
+        <MudTimelineItem Color="Color.Secondary" Size="Size.Medium" Variant="Variant.Filled">
+            <ItemDot>
+                <span class="dp-step-number">3</span>
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.Dns" Size="Size.Small" Color="Color.Secondary" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Add environments</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    Go to <MudLink Href="/environments" Typo="Typo.body2"><strong>Environments</strong></MudLink>
+                    and register your target Power Platform environments. You can add them one by one via
+                    <strong>Add Environment</strong> or bulk-import from the service principal setup script output via
+                    <strong>Import from Script</strong>.
+                </MudText>
+                <MudText Typo="Typo.caption" Color="Color.Default" Class="mt-1">
+                    You'll need: Environment URL, Tenant ID, Application (Client) ID, Client Secret
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+
+        @* Step 4 *@
+        <MudTimelineItem Color="Color.Tertiary" Size="Size.Medium" Variant="Variant.Filled">
+            <ItemDot>
+                <span class="dp-step-number">4</span>
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Small" Color="Color.Tertiary" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Upload packages</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    Go to <MudLink Href="/packages" Typo="Typo.body2"><strong>Packages</strong></MudLink>
+                    and upload your D365FO packages (ZIP files). The system auto-detects package type:
+                </MudText>
+                <MudList T="string" Dense="true" Class="ml-n2 mt-1">
+                    <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">
+                        <strong>LCS</strong> — deployable packages from LCS / Azure DevOps (contain <code>AOSService/</code>)
+                    </MudListItem>
+                    <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">
+                        <strong>Unified</strong> — Power Platform ready packages (contain <code>TemplatePackage.dll</code>)
+                    </MudListItem>
+                    <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">
+                        <strong>Other</strong> — any ZIP (e.g. ISV solutions, data packages)
+                    </MudListItem>
+                </MudList>
+                <MudText Typo="Typo.caption" Color="Color.Default" Class="mt-1">
+                    Optional: select multiple LCS or Unified packages and <strong>Merge</strong> them into one.
+                    LCS packages are auto-converted to Unified format before deployment.
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+
+        @* Step 5 *@
+        <MudTimelineItem Color="Color.Success" Size="Size.Medium" Variant="Variant.Filled">
+            <ItemDot>
+                <span class="dp-step-number">5</span>
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.Rocket" Size="Size.Small" Color="Color.Success" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Deploy</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    Go to <MudLink Href="/deploy" Typo="Typo.body2"><strong>Deploy</strong></MudLink>,
+                    select a package and one or more target environments, then click <strong>Start Deploy</strong>.
+                    The portal will authenticate via the service principal and push the package using PAC CLI.
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+
+        @* Step 6 *@
+        <MudTimelineItem Color="Color.Default" Size="Size.Medium" Variant="Variant.Outlined">
+            <ItemDot>
+                <MudIcon Icon="@Icons.Material.Filled.History" Size="Size.Small" />
+            </ItemDot>
+            <ItemContent>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    <MudIcon Icon="@Icons.Material.Filled.History" Size="Size.Small" />
+                    <MudText Typo="Typo.h6" HtmlTag="h3">Track history</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2">
+                    Visit <MudLink Href="/deployments" Typo="Typo.body2"><strong>History</strong></MudLink>
+                    to view all past deployments — status, logs, timestamps, and which package went to which environment.
+                </MudText>
+            </ItemContent>
+        </MudTimelineItem>
+    </MudTimeline>
+</MudPaper>

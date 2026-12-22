@@ -1,235 +1,35 @@
 @page "/deployments"
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject NavigationManager Nav
+@inject DeployPortal.Services.DeploymentOrchestrator Orchestrator
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
+@implements IAsyncDisposable
 
 <PageTitle>Deployment History</PageTitle>
 
-<MudText Typo="Typo.h4" Class="mb-4">Deployment History</MudText>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-4">Deployment History</MudText>
+
+@* Polite summary for screen readers; announces only meaningful changes, not every refresh. *@
+<div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">@_liveMessage</div>
 
 <MudTabs Elevation="2" Rounded="true" Color="Color.Primary" @bind-ActivePanelIndex="_activeTabIndex" Class="mb-4">
     <MudTabPanel Text="Active Deployments" Icon="@Icons.Material.Filled.History">
-        <MudStack Row="true" Class="mb-4 mt-4" Spacing="3">
-            <MudSelect T="int?" @bind-Value="_filterPackageId" Label="Filter by Package" Variant="Variant.Outlined"
-                       Clearable="true" Style="max-width:300px;">
-                @foreach (var pkg in _allPackages)
-                {
-                    <MudSelectItem T="int?" Value="@((int?)pkg.Id)">@pkg.Name</MudSelectItem>
-                }
-            </MudSelect>
-            <MudSelect T="int?" @bind-Value="_filterEnvId" Label="Filter by Environment" Variant="Variant.Outlined"
-                       Clearable="true" Style="max-width:300px;">
-                @foreach (var env in _allEnvironments)
-                {
-                    <MudSelectItem T="int?" Value="@((int?)env.Id)">@env.Name</MudSelectItem>
-                }
-            </MudSelect>
-            <MudButton Variant="Variant.Outlined" OnClick="@LoadActiveData" StartIcon="@Icons.Material.Outlined.Search">
-                Filter
-            </MudButton>
-        </MudStack>
-
-        <MudTable Items="@_deployments" Dense="true" Hover="true" Elevation="2" Loading="@_loading">
-            <HeaderContent>
-                <MudTh>ID</MudTh>
-                <MudTh>Package</MudTh>
-                <MudTh>Environment</MudTh>
-                <MudTh>Status</MudTh>
-                <MudTh>Queued</MudTh>
-                <MudTh>Started</MudTh>
-                <MudTh>Completed</MudTh>
-                <MudTh>Duration</MudTh>
-                <MudTh Style="width:88px">
-                    <MudTooltip Text="DevOps Links"><MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" /></MudTooltip>
-                </MudTh>
-                <MudTh Style="width:120px">Actions</MudTh>
-            </HeaderContent>
-            <RowTemplate>
-                <MudTd DataLabel="ID">@context.Id</MudTd>
-                <MudTd DataLabel="Package">
-                    <MudLink Href="@($"/packages/{context.Package.Id}/details")" Typo="Typo.body2" Class="cursor-pointer">
-                        @context.Package.Name
-                    </MudLink>
-                </MudTd>
-                <MudTd DataLabel="Environment">
-                    <MudLink Href="/environments" Typo="Typo.body2" Class="cursor-pointer">
-                        @context.Environment.Name
-                    </MudLink>
-                </MudTd>
-                <MudTd DataLabel="Status">
-                    <MudChip T="string" Size="Size.Small" Color="@GetStatusColor(context.Status)">
-                        @context.Status
-                    </MudChip>
-                </MudTd>
-                <MudTd DataLabel="Queued">
-                    <MudTooltip Text="@context.QueuedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                        <span>@context.QueuedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
-                    </MudTooltip>
-                </MudTd>
-                <MudTd DataLabel="Started">
-                    @if (context.StartedAt.HasValue)
-                    {
-                        <MudTooltip Text="@context.StartedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.StartedAt.Value.ToLocalTime().ToString("HH:mm:ss")</span>
-                        </MudTooltip>
-                    }
-                    else { <span>-</span> }
-                </MudTd>
-                <MudTd DataLabel="Completed">
-                    @if (context.CompletedAt.HasValue)
-                    {
-                        <MudTooltip Text="@context.CompletedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.CompletedAt.Value.ToLocalTime().ToString("HH:mm:ss")</span>
-                        </MudTooltip>
-                    }
-                    else { <span>-</span> }
-                </MudTd>
-                <MudTd DataLabel="Duration">@GetDuration(context)</MudTd>
-                <MudTd DataLabel="Links" Style="text-align:center">
-                    @if (!string.IsNullOrEmpty(context.ReleaseUrl))
-                    {
-                        <MudTooltip Text="Azure DevOps Release">
-                            <MudIconButton Icon="@Icons.Material.Filled.Rocket" Size="Size.Small" Color="Color.Primary"
-                                           Href="@context.ReleaseUrl" Target="_blank" />
-                        </MudTooltip>
-                    }
-                    @if (!string.IsNullOrEmpty(context.DevOpsTaskUrl))
-                    {
-                        <MudTooltip Text="@context.DevOpsTaskUrl">
-                            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Color="Color.Info"
-                                           Href="@context.DevOpsTaskUrl" Target="_blank" />
-                        </MudTooltip>
-                    }
-                </MudTd>
-                <MudTd DataLabel="Actions">
-                    @if (context.Status == DeploymentStatus.Queued || context.Status == DeploymentStatus.Converting || context.Status == DeploymentStatus.Deploying || context.Status == DeploymentStatus.Merging)
-                    {
-                        <MudTooltip Text="Cancel deployment">
-                            <MudIconButton Icon="@Icons.Material.Filled.Cancel" Size="Size.Small" Color="Color.Error"
-                                           OnClick="@(() => CancelDeployment(context))" />
-                        </MudTooltip>
-                    }
-                    <MudTooltip Text="View Details">
-                        <MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" Color="Color.Default"
-                                       OnClick="@(() => Nav.NavigateTo($"/deployments/{context.Id}"))" />
-                    </MudTooltip>
-                    <MudTooltip Text="Archive">
-                        <MudIconButton Icon="@Icons.Material.Filled.Archive" Size="Size.Small" Color="Color.Warning"
-                                       OnClick="@(() => ArchiveDeployment(context))" />
-                    </MudTooltip>
-                </MudTd>
-            </RowTemplate>
-        </MudTable>
+        <DeploymentTable Items="_deployments" Archived="false" Loading="_loading" Limit="RowLimit"
+                         Packages="_allPackages" Environments="_allEnvironments"
+                         @bind-PackageId="_filterPackageId" @bind-EnvironmentId="_filterEnvId"
+                         @bind-Statuses="_filterStatuses" @bind-QueuedRange="_filterQueued"
+                         OnFilter="LoadActiveData" OnClearFilters="ClearActiveFilters"
+                         OnCancel="CancelDeployment" OnArchive="ArchiveDeployment" />
     </MudTabPanel>
 
     <MudTabPanel Text="Archive" Icon="@Icons.Material.Filled.Archive">
-        <MudStack Row="true" Class="mb-4 mt-4" Spacing="3">
-            <MudSelect T="int?" @bind-Value="_filterPackageIdArchive" Label="Filter by Package" Variant="Variant.Outlined"
-                       Clearable="true" Style="max-width:300px;">
-                @foreach (var pkg in _allPackages)
-                {
-                    <MudSelectItem T="int?" Value="@((int?)pkg.Id)">@pkg.Name</MudSelectItem>
-                }
-            </MudSelect>
-            <MudSelect T="int?" @bind-Value="_filterEnvIdArchive" Label="Filter by Environment" Variant="Variant.Outlined"
-                       Clearable="true" Style="max-width:300px;">
-                @foreach (var env in _allEnvironments)
-                {
-                    <MudSelectItem T="int?" Value="@((int?)env.Id)">@env.Name</MudSelectItem>
-                }
-            </MudSelect>
-            <MudButton Variant="Variant.Outlined" OnClick="@LoadArchivedData" StartIcon="@Icons.Material.Outlined.Search">
-                Filter
-            </MudButton>
-        </MudStack>
-
-        <MudTable Items="@_archivedDeployments" Dense="true" Hover="true" Elevation="2" Loading="@_loadingArchive">
-            <HeaderContent>
-                <MudTh>ID</MudTh>
-                <MudTh>Package</MudTh>
-                <MudTh>Environment</MudTh>
-                <MudTh>Status</MudTh>
-                <MudTh>Queued</MudTh>
-                <MudTh>Completed</MudTh>
-                <MudTh>Archived At</MudTh>
-                <MudTh Style="width:88px">
-                    <MudTooltip Text="DevOps Links"><MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" /></MudTooltip>
-                </MudTh>
-                <MudTh Style="width:120px">Actions</MudTh>
-            </HeaderContent>
-            <RowTemplate>
-                <MudTd DataLabel="ID">@context.Id</MudTd>
-                <MudTd DataLabel="Package">
-                    <MudLink Href="@($"/packages/{context.Package.Id}/details")" Typo="Typo.body2" Class="cursor-pointer">
-                        @context.Package.Name
-                    </MudLink>
-                </MudTd>
-                <MudTd DataLabel="Environment">
-                    <MudLink Href="/environments" Typo="Typo.body2" Class="cursor-pointer">
-                        @context.Environment.Name
-                    </MudLink>
-                </MudTd>
-                <MudTd DataLabel="Status">
-                    <MudChip T="string" Size="Size.Small" Color="@GetStatusColor(context.Status)">
-                        @context.Status
-                    </MudChip>
-                </MudTd>
-                <MudTd DataLabel="Queued">
-                    <MudTooltip Text="@context.QueuedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                        <span>@context.QueuedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
-                    </MudTooltip>
-                </MudTd>
-                <MudTd DataLabel="Completed">
-                    @if (context.CompletedAt.HasValue)
-                    {
-                        <MudTooltip Text="@context.CompletedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.CompletedAt.Value.ToLocalTime().ToString("HH:mm:ss")</span>
-                        </MudTooltip>
-                    }
-                    else { <span>-</span> }
-                </MudTd>
-                <MudTd DataLabel="Archived">
-                    @if (context.ArchivedAt.HasValue)
-                    {
-                        <MudTooltip Text="@context.ArchivedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.ArchivedAt.Value.ToLocalTime().ToString("MM-dd HH:mm")</span>
-                        </MudTooltip>
-                    }
-                    else { <span>-</span> }
-                </MudTd>
-                <MudTd DataLabel="Links" Style="text-align:center">
-                    @if (!string.IsNullOrEmpty(context.ReleaseUrl))
-                    {
-                        <MudTooltip Text="Azure DevOps Release">
-                            <MudIconButton Icon="@Icons.Material.Filled.Rocket" Size="Size.Small" Color="Color.Primary"
-                                           Href="@context.ReleaseUrl" Target="_blank" />
-                        </MudTooltip>
-                    }
-                    @if (!string.IsNullOrEmpty(context.DevOpsTaskUrl))
-                    {
-                        <MudTooltip Text="@context.DevOpsTaskUrl">
-                            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Color="Color.Info"
-                                           Href="@context.DevOpsTaskUrl" Target="_blank" />
-                        </MudTooltip>
-                    }
-                </MudTd>
-                <MudTd DataLabel="Actions">
-                    <MudTooltip Text="View Details">
-                        <MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" Color="Color.Default"
-                                       OnClick="@(() => Nav.NavigateTo($"/deployments/{context.Id}"))" />
-                    </MudTooltip>
-                    <MudTooltip Text="Restore">
-                        <MudIconButton Icon="@Icons.Material.Filled.Unarchive" Size="Size.Small" Color="Color.Success"
-                                       OnClick="@(() => RestoreDeployment(context))" />
-                    </MudTooltip>
-                    <MudTooltip Text="Delete Permanently">
-                        <MudIconButton Icon="@Icons.Material.Filled.DeleteForever" Size="Size.Small" Color="Color.Error"
-                                       OnClick="@(() => DeleteDeploymentPermanently(context))" />
-                    </MudTooltip>
-                </MudTd>
-            </RowTemplate>
-        </MudTable>
+        <DeploymentTable Items="_archivedDeployments" Archived="true" Loading="_loadingArchive" Limit="RowLimit"
+                         Packages="_allPackages" Environments="_allEnvironments"
+                         @bind-PackageId="_filterPackageIdArchive" @bind-EnvironmentId="_filterEnvIdArchive"
+                         @bind-Statuses="_filterStatusesArchive" @bind-QueuedRange="_filterQueuedArchive"
+                         OnFilter="LoadArchivedData" OnClearFilters="ClearArchiveFilters"
+                         OnRestore="RestoreDeployment" OnDelete="DeleteDeploymentPermanently" />
     </MudTabPanel>
 </MudTabs>
 
@@ -244,7 +44,51 @@
     private int? _filterEnvId;
     private int? _filterPackageIdArchive;
     private int? _filterEnvIdArchive;
+    private IEnumerable<DeploymentStatus> _filterStatuses = new HashSet<DeploymentStatus>();
+    private IEnumerable<DeploymentStatus> _filterStatusesArchive = new HashSet<DeploymentStatus>();
+    private DateRange? _filterQueued;
+    private DateRange? _filterQueuedArchive;
     private int _activeTabIndex = 0;
+    private const int RowLimit = 100;
+
+    private static IQueryable<Deployment> ApplyFilters(IQueryable<Deployment> query, int? packageId, int? envId,
+        IEnumerable<DeploymentStatus> statuses, DateRange? queued)
+    {
+        if (packageId.HasValue) query = query.Where(d => d.PackageId == packageId.Value);
+        if (envId.HasValue) query = query.Where(d => d.EnvironmentId == envId.Value);
+        var statusList = statuses?.ToList();
+        if (statusList is { Count: > 0 }) query = query.Where(d => statusList.Contains(d.Status));
+        // Queued range is inclusive of the end day; dates are interpreted as UTC (the column is UTC).
+        if (queued?.Start is { } from)
+        {
+            var start = DateTime.SpecifyKind(from.Date, DateTimeKind.Utc);
+            query = query.Where(d => d.QueuedAt >= start);
+        }
+        if (queued?.End is { } to)
+        {
+            var endExclusive = DateTime.SpecifyKind(to.Date.AddDays(1), DateTimeKind.Utc);
+            query = query.Where(d => d.QueuedAt < endExclusive);
+        }
+        return query;
+    }
+
+    private async Task ClearActiveFilters()
+    {
+        _filterPackageId = null;
+        _filterEnvId = null;
+        _filterStatuses = new HashSet<DeploymentStatus>();
+        _filterQueued = null;
+        await LoadActiveData();
+    }
+
+    private async Task ClearArchiveFilters()
+    {
+        _filterPackageIdArchive = null;
+        _filterEnvIdArchive = null;
+        _filterStatusesArchive = new HashSet<DeploymentStatus>();
+        _filterQueuedArchive = null;
+        await LoadArchivedData();
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -256,12 +100,99 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            _ = PollActiveRowsAsync(_pollCts.Token);
+        }
+
         // Load archived data when switching to archive tab
         if (!firstRender && _activeTabIndex == 1 && _loadingArchive)
         {
             await LoadArchivedData();
             StateHasChanged();
         }
+    }
+
+    // Live updates (choice): the hub only broadcasts to per-deployment groups, so this list
+    // polls every 5 s and re-reads ONLY rows that are still Queued/Merging/Converting/Deploying.
+    // No per-row hub connections. Server-side change needed for push: see report.
+    private readonly CancellationTokenSource _pollCts = new();
+    private string _liveMessage = "";
+    private bool _disposed;
+
+    private async Task PollActiveRowsAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                // Best-effort per tick: a transient error (e.g. "database is locked" while the
+                // orchestrator writes logs) must NOT end polling for the life of the page, so the
+                // try/catch is INSIDE the loop and only cancellation breaks out.
+                try
+                {
+                    // Read component state on the render thread (ComponentBase.InvokeAsync has no
+                    // value-returning overload, so capture into a local via the Action overload).
+                    List<int> activeIds = new();
+                    await InvokeAsync(() =>
+                    {
+                        activeIds = _activeTabIndex != 0 || _loading
+                            ? new List<int>()
+                            : _deployments.Where(d => DeploymentStatusRules.IsActive(d.Status)).Select(d => d.Id).ToList();
+                    });
+                    if (activeIds.Count == 0) continue;
+
+                    List<Deployment> fresh;
+                    await using (var db = await DbFactory.CreateDbContextAsync(ct))
+                    {
+                        fresh = await db.Deployments
+                            .Include(d => d.Package)
+                            .Include(d => d.Environment)
+                            .AsNoTracking()
+                            .Where(d => activeIds.Contains(d.Id))
+                            .ToListAsync(ct);
+                    }
+
+                    await InvokeAsync(() =>
+                    {
+                        if (_disposed) return;
+                        var finished = new List<string>();
+                        foreach (var f in fresh)
+                        {
+                            var idx = _deployments.FindIndex(d => d.Id == f.Id);
+                            if (idx < 0) continue;
+                            var old = _deployments[idx];
+                            if (f.IsArchived) { _deployments.RemoveAt(idx); continue; }
+                            if (old.Status != f.Status)
+                            {
+                                _deployments[idx] = f;
+                                if (DeploymentStatusRules.IsTerminal(f.Status))
+                                    finished.Add($"Deployment {f.Id} finished: {DeploymentStatusDisplay.Label(f.Status)}");
+                            }
+                        }
+                        if (finished.Count > 0) _liveMessage = string.Join(". ", finished) + ".";
+                        StateHasChanged();
+                    });
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (ObjectDisposedException) { throw; }
+                catch
+                {
+                    // Swallow a transient error and retry on the next tick.
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _pollCts.Cancel();
+        _pollCts.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private async Task LoadActiveData()
@@ -275,14 +206,11 @@
             .Where(d => !d.IsArchived) // Only non-archived
             .AsQueryable();
 
-        if (_filterPackageId.HasValue)
-            query = query.Where(d => d.PackageId == _filterPackageId.Value);
-        if (_filterEnvId.HasValue)
-            query = query.Where(d => d.EnvironmentId == _filterEnvId.Value);
+        query = ApplyFilters(query, _filterPackageId, _filterEnvId, _filterStatuses, _filterQueued);
 
         _deployments = await query
             .OrderByDescending(d => d.QueuedAt)
-            .Take(100)
+            .Take(RowLimit)
             .ToListAsync();
 
         _loading = false;
@@ -299,21 +227,26 @@
             .Where(d => d.IsArchived) // Only archived
             .AsQueryable();
 
-        if (_filterPackageIdArchive.HasValue)
-            query = query.Where(d => d.PackageId == _filterPackageIdArchive.Value);
-        if (_filterEnvIdArchive.HasValue)
-            query = query.Where(d => d.EnvironmentId == _filterEnvIdArchive.Value);
+        query = ApplyFilters(query, _filterPackageIdArchive, _filterEnvIdArchive, _filterStatusesArchive, _filterQueuedArchive);
 
         _archivedDeployments = await query
             .OrderByDescending(d => d.ArchivedAt ?? d.QueuedAt)
-            .Take(100)
+            .Take(RowLimit)
             .ToListAsync();
 
         _loadingArchive = false;
     }
 
+    private const string StillRunningMessage = "This deployment is still running; finish or cancel it first.";
+
     private async Task ArchiveDeployment(Deployment deployment)
     {
+        if (!DeploymentStatusRules.IsTerminal(deployment.Status))
+        {
+            Snackbar.Add(StillRunningMessage, Severity.Warning);
+            return;
+        }
+
         var result = await DialogService.ShowMessageBox(
             "Archive Deployment",
             $"Archive deployment #{deployment.Id} to '{deployment.Environment.Name}'?\n\n" +
@@ -329,6 +262,13 @@
             var dep = await db.Deployments.FindAsync(deployment.Id);
             if (dep != null)
             {
+                // Re-check against the DB: the row in the list may be stale.
+                if (!DeploymentStatusRules.IsTerminal(dep.Status))
+                {
+                    Snackbar.Add(StillRunningMessage, Severity.Warning);
+                    await LoadActiveData();
+                    return;
+                }
                 dep.IsArchived = true;
                 dep.ArchivedAt = DateTime.UtcNow;
                 await db.SaveChangesAsync();
@@ -374,6 +314,12 @@
 
     private async Task DeleteDeploymentPermanently(Deployment deployment)
     {
+        if (!DeploymentStatusRules.IsTerminal(deployment.Status))
+        {
+            Snackbar.Add(StillRunningMessage, Severity.Warning);
+            return;
+        }
+
         var result = await DialogService.ShowMessageBox(
             "⚠️ Delete Permanently",
             $"PERMANENTLY DELETE deployment #{deployment.Id}?\n\n" +
@@ -389,7 +335,16 @@
         try
         {
             await using var db = await DbFactory.CreateDbContextAsync();
-            
+
+            // Re-check against the DB before removing anything: the row in the list may be stale.
+            var current = await db.Deployments.AsNoTracking().FirstOrDefaultAsync(d => d.Id == deployment.Id);
+            if (current != null && !DeploymentStatusRules.IsTerminal(current.Status))
+            {
+                Snackbar.Add(StillRunningMessage, Severity.Warning);
+                await LoadArchivedData();
+                return;
+            }
+
             // Delete deployment logs first
             var logs = await db.DeploymentLogs.Where(l => l.DeploymentId == deployment.Id).ToListAsync();
             db.DeploymentLogs.RemoveRange(logs);
@@ -420,55 +375,24 @@
         }
     }
 
-    private Color GetStatusColor(DeploymentStatus status) => status switch
-    {
-        DeploymentStatus.Success => Color.Success,
-        DeploymentStatus.Failed => Color.Error,
-        DeploymentStatus.Cancelled => Color.Warning,
-        DeploymentStatus.Deploying or DeploymentStatus.Converting or DeploymentStatus.Merging => Color.Info,
-        DeploymentStatus.Queued => Color.Default,
-        _ => Color.Default
-    };
-
     private async Task CancelDeployment(Deployment deployment)
     {
         var result = await DialogService.ShowMessageBox(
             "Cancel Deployment",
-            $"Cancel deployment #{deployment.Id}? It will not run (or will stop being retried after restart).",
+            $"Cancel deployment #{deployment.Id}? It will not be installed. A deployment that is already installing cannot be cancelled.",
             yesText: "Cancel deployment",
             cancelText: "Keep");
         if (result != true) return;
         try
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var d = await db.Deployments.FindAsync(deployment.Id);
-            if (d == null) { Snackbar.Add("Deployment not found.", Severity.Warning); return; }
-            if (d.Status == DeploymentStatus.Success || d.Status == DeploymentStatus.Failed || d.Status == DeploymentStatus.Cancelled)
-            {
-                Snackbar.Add($"Deployment is already {d.Status}.", Severity.Info);
-                await LoadActiveData();
-                return;
-            }
-            d.Status = DeploymentStatus.Cancelled;
-            d.CompletedAt = DateTime.UtcNow;
-            d.ErrorMessage = "Cancelled by user.";
-            await db.SaveChangesAsync();
-            Snackbar.Add($"Deployment #{deployment.Id} cancelled.", Severity.Success);
+            var cancel = await Orchestrator.CancelAsync(deployment.Id);
+            Snackbar.Add(cancel.Outcome == CancelDeploymentOutcome.Cancelled ? $"Deployment #{deployment.Id} cancelled." : cancel.Message,
+                cancel.Outcome == CancelDeploymentOutcome.Cancelled ? Severity.Success : Severity.Info);
             await LoadActiveData();
         }
         catch (Exception ex)
         {
             Snackbar.Add($"Failed to cancel: {ex.Message}", Severity.Error);
         }
-    }
-
-    private string GetDuration(Deployment d)
-    {
-        if (d.StartedAt == null) return "-";
-        var end = d.CompletedAt ?? DateTime.UtcNow;
-        var duration = end - d.StartedAt.Value;
-        return duration.TotalHours >= 1
-            ? duration.ToString(@"h\:mm\:ss")
-            : duration.ToString(@"mm\:ss");
     }
 }

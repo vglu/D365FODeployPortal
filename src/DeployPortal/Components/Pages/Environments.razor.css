@@ -1,0 +1,8 @@
+/* Environments page — layout bits that used to be inline styles (UI-PATTERNS §4, G2). */
+.dp-env-filters ::deep .dp-env-f-name   { max-width: 200px; }
+.dp-env-filters ::deep .dp-env-f-url    { max-width: 220px; }
+.dp-env-filters ::deep .dp-env-f-type   { width: 140px; }
+.dp-env-filters ::deep .dp-env-f-auth   { width: 170px; }
+.dp-env-filters ::deep .dp-env-f-active { width: 130px; }
+
+.dp-env-table ::deep .dp-env-col-actions { width: 140px; }

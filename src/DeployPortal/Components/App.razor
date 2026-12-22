@@ -4,12 +4,18 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F4C5C" />
+    @* color-scheme lets the browser render form controls, scrollbars and the
+       default background in the active theme; theme-color is updated live from
+       the OS preference by the script below. *@
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0F4C5C" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0B3540" media="(prefers-color-scheme: dark)" />
     <base href="/" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="favicon.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="favicon.png" />
-    <link href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap" rel="stylesheet" />
+    @* Self-hosted Roboto (replaces the Google Fonts link; see css/fonts.css). *@
+    <link href="css/fonts.css" rel="stylesheet" />
     <link href="_content/MudBlazor/MudBlazor.min.css" rel="stylesheet" />
     @* W2.0 (EPIC-UI-OVERLAP-FIX): app.css was previously not referenced
        in this file, so wwwroot/app.css (containing .packages-drop-zone,
@@ -18,6 +24,8 @@
        prerequisite for any of the W1 visual fixes to take effect. *@
     <link href="app.css" rel="stylesheet" />
     <link href="css/tokens.css" rel="stylesheet" />
+    @* Scoped component styles (Blazor CSS isolation: each Page.razor.css). *@
+    <link href="DeployPortal.styles.css" rel="stylesheet" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 

@@ -33,4 +33,10 @@ public class DeploymentContext
     /// From Settings: VerifyFoHostReadyOnDeploy.
     /// </summary>
     public bool VerifyFoHostReadyOnDeploy { get; set; }
+
+    /// <summary>
+    /// Minutes PreDeployFoHostValidator keeps re-probing a busy FO host before aborting.
+    /// 0 or negative = fail fast on the first busy probe. From Settings: FoHostReadyWaitMinutes.
+    /// </summary>
+    public int FoHostReadyWaitMinutes { get; set; }
 }

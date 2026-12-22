@@ -1,5 +1,3 @@
-using DeployPortal.Services.Deployment.Validation;
-
 namespace DeployPortal.Services.Deployment.PacCli;
 
 /// <summary>
@@ -19,12 +17,14 @@ public class PacDeploymentService : IPacDeploymentService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task DeployAsync(
+    public async Task<PacCliResult> DeployAsync(
         string packagePath,
         string logFilePath,
         string isolatedAuthDir,
         Action<string>? onLog = null,
-        string? prebuiltZipPath = null)
+        string? prebuiltZipPath = null,
+        Action? onProcessStarted = null,
+        TimeSpan? timeout = null)
     {
         ArgumentNullException.ThrowIfNull(packagePath);
         ArgumentNullException.ThrowIfNull(logFilePath);
@@ -82,35 +82,31 @@ public class PacDeploymentService : IPacDeploymentService
                 ["PAC_AUTH_PROFILE_DIRECTORY"] = isolatedAuthDir
             };
 
-            var arguments =
-                $"package deploy --logConsole --verbose --package \"{deployZipPath}\" --logFile \"{logFilePath}\"";
+            // E18: ArgumentList form — deployZipPath/logFilePath come from the configurable
+            // TempWorkingDir, so pass them as discrete tokens instead of interpolating into a string.
+            var arguments = new List<string>
+            {
+                "package", "deploy", "--logConsole", "--verbose",
+                "--package", deployZipPath,
+                "--logFile", logFilePath
+            };
+
+            if (timeout.HasValue && timeout.Value > TimeSpan.Zero)
+                onLog?.Invoke($"Deploy timeout: the install will be terminated if it runs longer than {timeout.Value.TotalMinutes:0} min.");
 
             var result = await _pacExecutor.ExecuteAsync(
                 arguments,
                 packageDir,
                 envVars,
                 onOutput: onLog,
-                onError: line => onLog?.Invoke($"[ERROR] {line}"));
+                onError: line => onLog?.Invoke($"[ERROR] {line}"),
+                onProcessStarted: onProcessStarted,
+                timeout: timeout);
 
-            if (!result.IsSuccess)
-            {
-                throw new InvalidOperationException(
-                    $"PAC package deployment failed with exit code {result.ExitCode}. " +
-                    $"Error: {result.StandardError}");
-            }
-
-            var combinedOutput = $"{result.StandardOutput}\n{result.StandardError}";
-            var failureEvidence = PackageDeployFailureDetector.FindFailureEvidence(combinedOutput);
-            if (failureEvidence != null)
-            {
-                _logger.LogError(
-                    "PAC exited 0 but install failure detected in output: {Evidence}",
-                    failureEvidence);
-                throw new InvalidOperationException(
-                    $"PAC package deployment reported failure despite exit code 0. {failureEvidence}");
-            }
-
-            _logger.LogInformation("Package deployment completed successfully");
+            // No verdict here: exit code 0 is not proof of success (ADR-001).
+            // DeploymentOutcomeJudge decides from this output and the log file.
+            _logger.LogInformation("PAC package deploy exited with code {Code} (timedOut={TimedOut})", result.ExitCode, result.TimedOut);
+            return result;
         }
         finally
         {

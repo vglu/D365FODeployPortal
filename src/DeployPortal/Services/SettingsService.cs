@@ -126,6 +126,30 @@ public class SettingsService : ISettingsService
     /// </summary>
     public bool VerifyFoHostReadyOnDeploy => !string.Equals(GetSetting("VerifyFoHostReadyOnDeploy", "true"), "false", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Default wall-clock limit (minutes) for a single pac package deploy before it is killed.</summary>
+    public const int DefaultDeployTimeoutMinutes = 240;
+
+    /// <summary>
+    /// Minutes before a running <c>pac package deploy</c> is terminated (then judged NeedsReview).
+    /// 0 or negative disables the timeout (wait indefinitely — the historical behaviour).
+    /// </summary>
+    public int DeployTimeoutMinutes =>
+        int.TryParse(GetSetting("DeployTimeoutMinutes", DefaultDeployTimeoutMinutes.ToString()), out var v)
+            ? v
+            : DefaultDeployTimeoutMinutes;
+
+    /// <summary>Default minutes the pre-deploy probe keeps waiting for a busy FO host before giving up.</summary>
+    public const int DefaultFoHostReadyWaitMinutes = 15;
+
+    /// <summary>
+    /// Minutes to keep re-probing a busy FO Application Host before aborting the deploy.
+    /// 0 or negative = fail fast on the first busy probe (the historical behaviour).
+    /// </summary>
+    public int FoHostReadyWaitMinutes =>
+        int.TryParse(GetSetting("FoHostReadyWaitMinutes", DefaultFoHostReadyWaitMinutes.ToString()), out var v)
+            ? v
+            : DefaultFoHostReadyWaitMinutes;
+
     /// <summary>Azure DevOps: organization (e.g. contoso or org name from dev.azure.com).</summary>
     public string AzureDevOpsOrganization => GetSetting("AzureDevOpsOrganization", "");
     /// <summary>Azure DevOps: project name or ID.</summary>
@@ -267,7 +291,7 @@ public class SettingsService : ISettingsService
     }
 
     // ========== Read/Write ==========
-    private static readonly string[] FileSettingKeys = new[] { "ConverterEngine", "ProcessingMode", "AzureFunctionsUrl", "AzureBlobConnectionString", "AzureFunctionKey", "ModelUtilPath", "PacCliPath", "PackageStoragePath", "TempWorkingDir", "DatabasePath", "LcsTemplatePath", "SimulateDeployment", "VerifyOrganizationFriendlyNameOnDeploy", "VerifyFoHostReadyOnDeploy" };
+    private static readonly string[] FileSettingKeys = new[] { "ConverterEngine", "ProcessingMode", "AzureFunctionsUrl", "AzureBlobConnectionString", "AzureFunctionKey", "ModelUtilPath", "PacCliPath", "PackageStoragePath", "TempWorkingDir", "DatabasePath", "LcsTemplatePath", "SimulateDeployment", "VerifyOrganizationFriendlyNameOnDeploy", "VerifyFoHostReadyOnDeploy", "DeployTimeoutMinutes", "FoHostReadyWaitMinutes" };
 
     public Dictionary<string, string> GetAllSettings()
     {
@@ -313,6 +337,21 @@ public class SettingsService : ISettingsService
             });
             File.WriteAllText(_userSettingsPath, json);
             _logger.LogInformation("User settings saved to {Path}", _userSettingsPath);
+        }
+        RaiseSettingsChanged();
+    }
+
+    /// <inheritdoc />
+    public event Action? SettingsChanged;
+
+    private void RaiseSettingsChanged()
+    {
+        var handlers = SettingsChanged;
+        if (handlers == null) return;
+        foreach (var h in handlers.GetInvocationList().Cast<Action>())
+        {
+            try { h(); }
+            catch (Exception ex) { _logger.LogWarning(ex, "SettingsChanged subscriber threw"); }
         }
     }
 
@@ -370,6 +409,7 @@ public class SettingsService : ISettingsService
             File.WriteAllText(_userSettingsPath, json);
             _logger.LogInformation("Azure DevOps settings updated.");
         }
+        RaiseSettingsChanged();
     }
 
     /// <summary>Saves last used feed name for Release Pipeline deploy (persisted for next time).</summary>

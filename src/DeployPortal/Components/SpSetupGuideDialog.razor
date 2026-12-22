@@ -1,0 +1,293 @@
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+@* Service principal setup guide. Large read-mostly dialog (UI-PATTERNS §1.3): Esc closes it.
+   Parent contract: <SpSetupGuideDialog @bind-Visible="..." />. *@
+<MudDialog Visible="@Visible" VisibleChanged="@SetVisibleAsync" Options="_options">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Key" Color="Color.Warning" />
+            <MudText Typo="Typo.h5" HtmlTag="h2">Service principal setup guide</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <div class="dp-sp-guide">
+        <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
+            @* ===== TAB 1: MANUAL INSTRUCTIONS ===== *@
+            <MudTabPanel Text="Manual instructions" Icon="@Icons.Material.Filled.MenuBook">
+                <MudText Typo="Typo.body2" Class="mb-3">
+                    Follow these steps to create a service principal for automated D365FO package deployment via PAC CLI.
+                    The service principal enables non-interactive authentication for deploying packages to Power Platform environments.
+                </MudText>
+
+                <MudTimeline TimelineAlign="TimelineAlign.Start" TimelinePosition="TimelinePosition.Start">
+                    @* Step 1 *@
+                    <MudTimelineItem Color="Color.Primary" Size="Size.Small">
+                        <ItemContent>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">Part 1: Register the app in Entra ID</MudText>
+                            <MudText Typo="Typo.body2">
+                                Go to <strong>Azure Portal</strong> &rarr; <strong>Microsoft Entra ID</strong> &rarr; <strong>App registrations</strong> &rarr; <strong>New registration</strong>
+                            </MudText>
+                            <MudList T="string" Dense="true" Class="ml-n2">
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><strong>Name:</strong> <code>PAC-Deploy-Automation</code></MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><strong>Account types:</strong> Single tenant</MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><strong>Redirect URI:</strong> leave empty</MudListItem>
+                            </MudList>
+                            <MudText Typo="Typo.body2">Note down the <strong>Application (Client) ID</strong> and <strong>Directory (Tenant) ID</strong>.</MudText>
+                        </ItemContent>
+                    </MudTimelineItem>
+
+                    @* Step 2 *@
+                    <MudTimelineItem Color="Color.Primary" Size="Size.Small">
+                        <ItemContent>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">Part 2: Create a client secret</MudText>
+                            <MudText Typo="Typo.body2">
+                                On the app page &rarr; <strong>Certificates &amp; secrets</strong> &rarr; <strong>New client secret</strong>
+                            </MudText>
+                            <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Text" Class="mt-1">
+                                Copy the <strong>Value</strong> immediately — it is only shown once.
+                            </MudAlert>
+                        </ItemContent>
+                    </MudTimelineItem>
+
+                    @* Step 3 *@
+                    <MudTimelineItem Color="Color.Primary" Size="Size.Small">
+                        <ItemContent>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">Part 3: Assign API permissions</MudText>
+                            <MudText Typo="Typo.body2">
+                                <strong>API permissions</strong> &rarr; <strong>Add a permission</strong> &rarr; <strong>APIs my organization uses</strong> &rarr; search <strong>Dataverse</strong>
+                            </MudText>
+                            <MudList T="string" Dense="true" Class="ml-n2">
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">Select <strong>Delegated permissions</strong> &rarr; <strong>user_impersonation</strong></MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">Click <strong>Grant admin consent</strong> for your tenant</MudListItem>
+                            </MudList>
+                        </ItemContent>
+                    </MudTimelineItem>
+
+                    @* Step 4 *@
+                    <MudTimelineItem Color="Color.Primary" Size="Size.Small">
+                        <ItemContent>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">Part 4: Add an application user in each target environment (required)</MudText>
+                            <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Text" Class="mt-1 mb-2">
+                                After creating the service principal (Parts 1–3), you must add it as an <strong>Application User</strong> in <strong>each</strong> target environment. Otherwise <code>pac auth create</code> will report &quot;The user is not a member of the organization&quot; / Forbidden.
+                            </MudAlert>
+                            <MudText Typo="Typo.body2">For <strong>each target environment</strong> where you will deploy:</MudText>
+                            <MudList T="string" Dense="true" Class="ml-n2">
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><a href="https://admin.powerplatform.microsoft.com" target="_blank" rel="noopener">Power Platform Admin Center</a> &rarr; <strong>Environments</strong> &rarr; select the environment</MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><strong>Settings</strong> &rarr; <strong>Users + permissions</strong> &rarr; <strong>Application users</strong></MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small"><strong>+ New app user</strong> &rarr; <strong>+ Add an app</strong> &rarr; select your app (e.g. <code>PAC-Deploy-Automation</code> by Application ID)</MudListItem>
+                                <MudListItem Icon="@Icons.Material.Filled.ChevronRight" IconSize="Size.Small">Choose <strong>Business unit</strong>, assign role <strong>System Administrator</strong> (or equivalent for deploy), then <strong>Save</strong></MudListItem>
+                            </MudList>
+                            <MudText Typo="Typo.body2" Color="Color.Default">Repeat for every environment that will use this service principal. One service principal can be added to multiple environments.</MudText>
+                        </ItemContent>
+                    </MudTimelineItem>
+
+                    @* Step 5 *@
+                    <MudTimelineItem Color="Color.Success" Size="Size.Small">
+                        <ItemContent>
+                            <MudText Typo="Typo.h6" Color="Color.Success">Part 5: Enter credentials here</MudText>
+                            <MudText Typo="Typo.body2">
+                                Use <strong>Add Environment</strong> or <strong>Import from Script</strong> on the Environments page to register your environments with the credentials.
+                            </MudText>
+                        </ItemContent>
+                    </MudTimelineItem>
+                </MudTimeline>
+
+                <MudDivider Class="my-3" />
+                <MudText Typo="Typo.body1" Class="mb-2">Verification command (use <code>--name</code> for an isolated profile; required if running parallel deploys):</MudText>
+                <MudPaper Class="pa-3 code-block" Elevation="0">pac auth create --name "Deploy_MyEnv" --applicationId "&lt;APP_ID&gt;" --clientSecret "&lt;SECRET&gt;" --tenant "&lt;TENANT_ID&gt;" --environment "&lt;ENV_URL&gt;" --accept-cleartext-caching
+pac auth who</MudPaper>
+            </MudTabPanel>
+
+            @* ===== TAB 2: AUTOMATION SCRIPT ===== *@
+            <MudTabPanel Text="Automation script" Icon="@Icons.Material.Filled.Terminal">
+                <MudText Typo="Typo.body2" Class="mb-3">
+                    This PowerShell script automates all steps above. It requires the following modules:
+                    <code>Az.Accounts</code>, <code>Az.Resources</code>, <code>Microsoft.PowerApps.Administration.PowerShell</code>
+                </MudText>
+
+                <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Outlined" Class="mb-3">
+                    <strong>Prerequisites:</strong> Global Administrator or Application Administrator in Entra ID, System Administrator in Power Platform environments.
+                </MudAlert>
+
+                <MudText Typo="Typo.body1" Class="mb-2">Usage examples:</MudText>
+                <MudPaper Class="pa-3 mb-3 code-block" Elevation="0"># Full setup — creates SP and registers in specified environments
+.\Setup-ServicePrincipal.ps1 -Environments "env1.crm.dynamics.com","env2.crm.dynamics.com"
+
+# Add a new environment to an existing SP
+.\Setup-ServicePrincipal.ps1 -AddEnvironment "new-env.crm.dynamics.com"
+
+# Add multiple environments at once
+.\Setup-ServicePrincipal.ps1 -AddEnvironment "env-a.crm.dynamics.com","env-b.crm.dynamics.com"</MudPaper>
+
+                <MudText Typo="Typo.body1" Class="mb-2">Full script:</MudText>
+                <MudPaper Class="pa-3 code-block dp-sp-script" Elevation="0">@_setupScript</MudPaper>
+
+                <MudStack Row="true" Class="mt-3" Spacing="2">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.ContentCopy"
+                               OnClick="@CopyScriptToClipboard">
+                        Copy script
+                    </MudButton>
+                    <MudText Typo="Typo.caption" Class="align-self-center" Color="Color.Info">
+                        Save as <code>Setup-ServicePrincipal.ps1</code> and run in PowerShell
+                    </MudText>
+                </MudStack>
+            </MudTabPanel>
+        </MudTabs>
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => SetVisibleAsync(false))">Close</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly DialogOptions _options = new() { MaxWidth = MaxWidth.Large, FullWidth = true, CloseOnEscapeKey = true };
+
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    private async Task SetVisibleAsync(bool visible)
+    {
+        Visible = visible;
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private async Task CopyScriptToClipboard()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _setupScript);
+            Snackbar.Add("Script copied to clipboard.", Severity.Success);
+        }
+        catch
+        {
+            Snackbar.Add("Failed to copy. Please select and copy manually.", Severity.Warning);
+        }
+    }
+
+    private const string _setupScript = @"#Requires -Modules Az.Accounts, Az.Resources, Microsoft.PowerApps.Administration.PowerShell
+
+<#
+.SYNOPSIS
+    Creates a Service Principal for automated D365FO package deployment via PAC CLI.
+.DESCRIPTION
+    Two modes:
+    - Full setup: creates SP + registers in all environments
+    - Add environment: only registers existing SP in a new environment
+.EXAMPLE
+    .\Setup-ServicePrincipal.ps1 -Environments ""env1.crm.dynamics.com"",""env2.crm.dynamics.com""
+.EXAMPLE
+    .\Setup-ServicePrincipal.ps1 -AddEnvironment ""new-env.crm.dynamics.com""
+#>
+
+[CmdletBinding(DefaultParameterSetName = ""FullSetup"")]
+param(
+    [Parameter()]
+    [string]$AppDisplayName = ""PAC-Deploy-Automation"",
+
+    [Parameter(ParameterSetName = ""FullSetup"")]
+    [int]$SecretExpirationMonths = 24,
+
+    [Parameter(ParameterSetName = ""FullSetup"")]
+    [string[]]$Environments = @(
+        # Replace with your actual Power Platform environment URLs
+        # ""your-env-01.crm.dynamics.com"",
+        # ""your-env-02.crm.dynamics.com""
+    ),
+
+    [Parameter(Mandatory, ParameterSetName = ""AddEnv"")]
+    [string[]]$AddEnvironment
+)
+
+$ErrorActionPreference = ""Stop""
+
+function Log {
+    param([string]$Message, [string]$Color = ""White"")
+    Write-Host ""$(Get-Date -Format 'HH:mm:ss') - $Message"" -ForegroundColor $Color
+}
+
+$isAddEnvMode = $PSCmdlet.ParameterSetName -eq ""AddEnv""
+
+if ($isAddEnvMode) {
+    Log ""Mode: ADD ENVIRONMENT to existing SP '$AppDisplayName'"" ""Cyan""
+} else {
+    Log ""Mode: FULL SETUP of SP '$AppDisplayName'"" ""Cyan""
+}
+
+# PART 1: Authenticate
+Log ""Signing in to Azure AD..."" ""Cyan""
+Connect-AzAccount | Out-Null
+$context = Get-AzContext
+$tenantId = $context.Tenant.Id
+Log ""Tenant: $tenantId"" ""Green""
+
+# PART 2: App Registration
+$existingApp = Get-AzADApplication -DisplayName $AppDisplayName -ErrorAction SilentlyContinue
+if ($isAddEnvMode) {
+    if (-not $existingApp) { Write-Error ""App not found. Run full setup first.""; exit 1 }
+    $app = $existingApp
+} else {
+    if ($existingApp) { $app = $existingApp }
+    else { $app = New-AzADApplication -DisplayName $AppDisplayName -SignInAudience ""AzureADMyOrg"" }
+}
+Log ""AppId: $($app.AppId)"" ""Green""
+
+# PART 3: Service Principal
+$sp = Get-AzADServicePrincipal -ApplicationId $app.AppId -ErrorAction SilentlyContinue
+if (-not $sp) {
+    if ($isAddEnvMode) { Write-Error ""SP not found. Run full setup first.""; exit 1 }
+    $sp = New-AzADServicePrincipal -ApplicationId $app.AppId
+    Log ""SP created."" ""Green""
+}
+
+# PART 4: Client Secret
+$clientSecret = $null
+if (-not $isAddEnvMode) {
+    $endDate = (Get-Date).AddMonths($SecretExpirationMonths)
+    $secret = New-AzADAppCredential -ApplicationId $app.AppId -EndDate $endDate
+    $clientSecret = $secret.SecretText
+    if (-not $clientSecret) { Write-Error ""Failed to get secret.""; exit 1 }
+    Log ""Secret created. Expires: $($endDate.ToString('yyyy-MM-dd'))"" ""Green""
+}
+
+# PART 5: Dataverse API Permission
+if (-not $isAddEnvMode) {
+    $dataverseAppId = ""00000007-0000-0000-c000-000000000000""
+    $userImpersonationId = ""78ce3f0f-a1ce-49c2-8cde-64b5c0896db4""
+    $ra = New-Object Microsoft.Azure.PowerShell.Cmdlets.Resources.MSGraph.Models.ApiV10.MicrosoftGraphResourceAccess
+    $ra.Id = $userImpersonationId; $ra.Type = ""Scope""
+    $req = New-Object Microsoft.Azure.PowerShell.Cmdlets.Resources.MSGraph.Models.ApiV10.MicrosoftGraphRequiredResourceAccess
+    $req.ResourceAppId = $dataverseAppId; $req.ResourceAccess = @($ra)
+    try { Update-AzADApplication -ApplicationId $app.AppId -RequiredResourceAccess @($req) }
+    catch { Log ""Add Dataverse permission manually."" ""Yellow"" }
+
+    $consentLink = ""https://login.microsoftonline.com/$tenantId/adminconsent?client_id=$($app.AppId)""
+    Log ""Grant admin consent: $consentLink"" ""Yellow""
+    Start-Process $consentLink
+    Read-Host ""Press Enter after granting consent""
+}
+
+# PART 6: Register in Power Platform
+$targetEnvs = if ($isAddEnvMode) { $AddEnvironment } else { $Environments }
+try { Add-PowerAppsAccount } catch { Log ""Connect to PPAC manually."" ""Red"" }
+
+foreach ($envUrl in $targetEnvs) {
+    try {
+        New-PowerAppManagementApp -ApplicationId $app.AppId -ErrorAction Stop
+        Log ""[OK] $envUrl"" ""Green""
+    } catch {
+        if ($_.Exception.Message -like ""*already exists*"") { Log ""[SKIP] $envUrl"" ""Yellow"" }
+        else { Log ""[FAIL] $envUrl - $($_.Exception.Message)"" ""Red"" }
+    }
+}
+
+# RESULT
+Write-Host ""`nApplication (Client) ID: $($app.AppId)"" -ForegroundColor White
+Write-Host ""Directory (Tenant) ID:   $tenantId"" -ForegroundColor White
+if ($clientSecret) {
+    Write-Host ""Client Secret:           $clientSecret"" -ForegroundColor White
+    Write-Host ""IMPORTANT: Save the Client Secret - it will not be shown again!"" -ForegroundColor Red
+}";
+}

@@ -3,8 +3,6 @@
 @inject EnvironmentService EnvService
 @inject DeploymentOrchestrator Orchestrator
 @inject ISettingsService SettingsSvc
-@inject ISecretProtectionService SecretSvc
-@inject AzureDevOpsReleaseService ReleaseService
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
 @inject NavigationManager Nav
@@ -20,7 +18,7 @@
     </MudAlert>
 }
 
-<MudText Typo="Typo.h4" Class="mb-4">Deploy Package</MudText>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-4">Deploy package</MudText>
 
 <MudGrid Spacing="4">
     @* ===== PACKAGE SELECTION =====
@@ -34,8 +32,8 @@
        screen readers. Each row carries a visually-hidden "Selected"
        prefix when it's the active choice. *@
     <MudItem xs="12" lg="6">
-        <MudPaper Class="pa-0" Elevation="2" Style="display:flex; flex-direction:column; height:100%;"
-                  role="radiogroup" aria-label="Select a package to deploy">
+        @* A5: a table is not a radiogroup. Region + visually-hidden "Selected:" text on the active row. *@
+        <MudPaper Class="pa-0 dp-panel" Elevation="2" role="region" aria-label="Select a package to deploy">
             <MudTable Items="@_packages" Dense="true" Hover="true" Elevation="0"
                       RowClass="cursor-pointer" RowClassFunc="@PkgRowClass"
                       OnRowClick="@OnPackageRowClick" T="Package"
@@ -44,13 +42,13 @@
                       Filter="new Func<Package, bool>(PkgFilter)"
                       Breakpoint="Breakpoint.Sm">
                 <ToolBarContent>
-                    @* W3.2 (EPIC-UI-OVERLAP-FIX): removed "1." / "2." prefixes —
+                    @* W3.2 (EPIC-UI-OVERLAP-FIX): removed "1." / "2." prefixes â€”
                        they implied a stepper/wizard, but the page is two parallel
                        selectors, not sequential steps. The user can pick in any
                        order. The Deploy button below states the current need
                        ("Select a package" / "Select at least one environment"). *@
                     <MudIcon Icon="@Icons.Material.Filled.Inventory2" Color="Color.Primary" Class="mr-2" />
-                    <MudText Typo="Typo.h6">Select Package</MudText>
+                    <MudText Typo="Typo.h6">Select package</MudText>
                     @if (_selectedPackageId.HasValue)
                     {
                         <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined"
@@ -58,15 +56,25 @@
                             Selected
                         </MudChip>
                     }
-                    <MudSpacer />
-                    <MudTextField @bind-Value="_pkgSearch" Placeholder="Search..." Variant="Variant.Outlined"
-                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
-                                  Immediate="true" DebounceInterval="200" Margin="Margin.Dense"
-                                  Clearable="true" Style="max-width:220px" />
                 </ToolBarContent>
                 <HeaderContent>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel></MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Type</MudTableSortLabel></MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel>
+                        <MudTextField @bind-Value="_pkgNameFilter" Label="Name contains" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
+                                      Class="dp-col-filter" aria-label="Filter packages: Name contains" />
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel>
+                        <MudSelect T="string" @bind-Value="_pkgTypeFilter" Label="Package type is" Variant="Variant.Outlined"
+                                   Margin="Margin.Dense" Clearable="true" Class="dp-col-filter"
+                                   aria-label="Filter packages: Package type is">
+                            @foreach (var t in PackageTypeOptions)
+                            {
+                                <MudSelectItem T="string" Value="@t">@t</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudTh>
                     <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
                     <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)" InitialDirection="SortDirection.Descending">Uploaded</MudTableSortLabel></MudTh>
                 </HeaderContent>
@@ -78,23 +86,34 @@
                                 <span class="visually-hidden">Selected: </span>
                                 <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="Color.Success" aria-hidden="true" />
                             }
-                            <span style="@(_selectedPackageId == context.Id ? "font-weight:600" : "")">@context.Name</span>
+                            <span class="@(_selectedPackageId == context.Id ? "dp-strong" : "")">@context.Name</span>
                         </MudStack>
                     </MudTd>
                     <MudTd DataLabel="Type">
-                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@PkgTypeColor(context.PackageType)">@context.PackageType</MudChip>
+                        <PackageTypeChip Type="@context.PackageType" />
                     </MudTd>
-                    <MudTd DataLabel="Size">@FormatSize(context.FileSizeBytes)</MudTd>
+                    <MudTd DataLabel="Size">@SizeDisplay.Format(context.FileSizeBytes)</MudTd>
                     <MudTd DataLabel="Uploaded">
-                        <MudTooltip Text="@context.UploadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.UploadedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
+                        <MudTooltip Text="@TimeDisplay.Relative(context.UploadedAt)">
+                            <span>@TimeDisplay.Utc(context.UploadedAt)</span>
                         </MudTooltip>
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>
-                    <MudText Color="Color.Warning" Class="pa-4">
-                        No packages found. <MudLink Href="/packages">Upload packages</MudLink>.
-                    </MudText>
+                    @if (!_loading)
+                    {
+                        <MudStack AlignItems="AlignItems.Center" Spacing="1" Class="pa-6">
+                            @if (_packages.Count == 0)
+                            {
+                                <MudText Typo="Typo.body1">No packages uploaded.</MudText>
+                                <MudLink Href="/packages" Typo="Typo.body2">Go to Packages</MudLink>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body1">No packages match the column filters.</MudText>
+                            }
+                        </MudStack>
+                    }
                 </NoRecordsContent>
             </MudTable>
         </MudPaper>
@@ -104,7 +123,7 @@
        W1.2 (EPIC-UI-OVERLAP-FIX): same calc as Package table above,
        so both panels visually mirror each other and scale together. *@
     <MudItem xs="12" lg="6">
-        <MudPaper Class="pa-0" Elevation="2" Style="display:flex; flex-direction:column; height:100%;">
+        <MudPaper Class="pa-0 dp-panel" Elevation="2" role="region" aria-label="Select environments to deploy to">
             <MudTable Items="@_environments" Dense="true" Hover="true" Elevation="0"
                       RowClass="cursor-pointer" RowClassFunc="@EnvRowClass"
                       OnRowClick="@OnEnvRowClick" T="Models.Environment"
@@ -114,7 +133,7 @@
                       Breakpoint="Breakpoint.Sm">
                 <ToolBarContent>
                     <MudIcon Icon="@Icons.Material.Filled.Cloud" Color="Color.Success" Class="mr-2" />
-                    <MudText Typo="Typo.h6">Select Environments</MudText>
+                    <MudText Typo="Typo.h6">Select environments</MudText>
                     @if (_selectedEnvIds.Any())
                     {
                         <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined" Class="ml-2">
@@ -124,33 +143,46 @@
                     <MudSpacer />
                     <MudButtonGroup Size="Size.Small" Variant="Variant.Text" Color="Color.Default" Class="mr-2">
                         <MudIconButton Icon="@Icons.Material.Filled.SelectAll" OnClick="@SelectAllEnvs"
-                                       title="Select all" Size="Size.Small" />
+                                       title="Select all environments" aria-label="Select all environments" Size="Size.Small" />
                         <MudIconButton Icon="@Icons.Material.Filled.Deselect" OnClick="@DeselectAllEnvs"
-                                       title="Deselect all" Size="Size.Small" />
+                                       title="Deselect all environments" aria-label="Deselect all environments" Size="Size.Small" />
                     </MudButtonGroup>
-                    <MudTextField @bind-Value="_envSearch" Placeholder="Search..." Variant="Variant.Outlined"
-                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
-                                  Immediate="true" DebounceInterval="200" Margin="Margin.Dense"
-                                  Clearable="true" Style="max-width:220px" />
                 </ToolBarContent>
                 <HeaderContent>
-                    <MudTh Style="width:44px; padding:0"></MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Name)" InitialDirection="SortDirection.Ascending">Name</MudTableSortLabel></MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Url)">URL</MudTableSortLabel></MudTh>
-                    <MudTh Style="width:90px">Auth</MudTh>
+                    <MudTh Class="dp-col-check"></MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Name)" InitialDirection="SortDirection.Ascending">Name</MudTableSortLabel>
+                        <MudTextField @bind-Value="_envNameFilter" Label="Name contains" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
+                                      Class="dp-col-filter" aria-label="Filter environments: Name contains" />
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Url)">URL</MudTableSortLabel>
+                        <MudTextField @bind-Value="_envUrlFilter" Label="URL contains" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
+                                      Class="dp-col-filter" aria-label="Filter environments: URL contains" />
+                    </MudTh>
+                    <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => (int)e.Type)">Type</MudTableSortLabel></MudTh>
+                    <MudTh Class="dp-col-auth">Auth</MudTh>
                     <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.CreatedAt)">Created</MudTableSortLabel></MudTh>
                 </HeaderContent>
                 <RowTemplate>
-                    <MudTd Style="width:44px; padding:4px 0 4px 8px;">
+                    <MudTd Class="dp-col-check-cell">
                         <MudCheckBox T="bool" Value="@_selectedEnvIds.Contains(context.Id)"
                                      ValueChanged="@(v => ToggleEnv(context.Id, v))"
-                                     Color="Color.Primary" Dense="true" />
+                                     Color="Color.Primary" Dense="true"
+                                     aria-label="@($"Select environment {context.Name}")" />
                     </MudTd>
                     <MudTd DataLabel="Name">
-                        <span style="@(_selectedEnvIds.Contains(context.Id) ? "font-weight:600" : "")">@context.Name</span>
+                        <span class="@(_selectedEnvIds.Contains(context.Id) ? "dp-strong" : "")">@context.Name</span>
                     </MudTd>
                     <MudTd DataLabel="URL">
                         <span class="mud-text-secondary dp-text-table-aux">@context.Url</span>
+                    </MudTd>
+                    <MudTd DataLabel="Type">
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                                 Color="@EnvironmentTypeDisplay.Color(context.Type)"
+                                 Icon="@EnvironmentTypeDisplay.Icon(context.Type)">@EnvironmentTypeDisplay.Label(context.Type)</MudChip>
                     </MudTd>
                     <MudTd DataLabel="Auth">
                         @if (context.HasServicePrincipal)
@@ -159,15 +191,26 @@
                         { <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">Interactive</MudChip> }
                     </MudTd>
                     <MudTd DataLabel="Created">
-                        <MudTooltip Text="@context.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">
-                            <span>@context.CreatedAt.ToLocalTime().ToString("MM-dd HH:mm")</span>
+                        <MudTooltip Text="@TimeDisplay.Relative(context.CreatedAt)">
+                            <span>@TimeDisplay.Utc(context.CreatedAt)</span>
                         </MudTooltip>
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>
-                    <MudText Color="Color.Warning" Class="pa-4">
-                        No active environments. <MudLink Href="/environments">Add them</MudLink>.
-                    </MudText>
+                    @if (!_loading)
+                    {
+                        <MudStack AlignItems="AlignItems.Center" Spacing="1" Class="pa-6">
+                            @if (_environments.Count == 0)
+                            {
+                                <MudText Typo="Typo.body1">No active environments.</MudText>
+                                <MudLink Href="/environments" Typo="Typo.body2">Add one in Environments</MudLink>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body1">No environments match the column filters.</MudText>
+                            }
+                        </MudStack>
+                    }
                 </NoRecordsContent>
             </MudTable>
         </MudPaper>
@@ -179,15 +222,15 @@
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
         <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Size="Size.Large"
                  Color="@(_canDeploy ? Color.Primary : Color.Default)" />
-        <div style="flex:1">
+        <div class="dp-grow">
             @if (_canDeploy)
             {
                 var pkg = _packages.FirstOrDefault(p => p.Id == _selectedPackageId);
                 <MudText Typo="Typo.body1">
-                    Deploy <strong>@pkg?.Name</strong> to <strong>@_selectedEnvIds.Count</strong> environment(s)
+                    Deploy <strong>@pkg?.Name</strong> to <strong>@_selectedEnvIds.Count</strong> @(_selectedEnvIds.Count == 1 ? "environment" : "environments")
                 </MudText>
                 <MudText Typo="Typo.caption" Color="Color.Default">
-                    Each environment will be deployed in parallel
+                    Deployments are queued; installs start as workers become free
                 </MudText>
             }
             else
@@ -206,12 +249,12 @@
                    StartIcon="@Icons.Material.Filled.RocketLaunch"
                    Disabled="@(!_canDeploy || _deploying)"
                    OnClick="@StartDeploy">
-            @(_deploying ? "Queuing..." : "Start Deploy")
+            @(_deploying ? "Queuing..." : "Start deployment")
         </MudButton>
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Large"
                    StartIcon="@Icons.Material.Filled.AccountTree"
                    Disabled="@(!_selectedPackageId.HasValue || _releaseDialogOpen)"
-                   OnClick="@OpenReleasePipelineDialog" title="Deploy selected package via Azure DevOps Release Pipeline">
+                   OnClick="@(() => _releaseDialogOpen = true)" title="Deploy selected package via Azure DevOps Release Pipeline">
             Release Pipeline
         </MudButton>
     </MudStack>
@@ -228,110 +271,9 @@
                   Clearable="true" />
 </MudPaper>
 
-@* Deploy via Release Pipeline dialog *@
-<MudDialog @bind-Visible="_releaseDialogOpen" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true })">
-    <TitleContent>
-        <MudText Typo="Typo.h6">Deploy via Release Pipeline</MudText>
-    </TitleContent>
-    <DialogContent>
-        @if (_releaseStep == 1)
-        {
-            <MudText Typo="Typo.body2" Class="mb-3">Connect to Azure DevOps and select a Release Pipeline. PAT needs Release (Read &amp; execute) or manage.</MudText>
-            <MudTextField @bind-Value="_releaseOrg" Label="Organization" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-            <MudTextField @bind-Value="_releaseProject" Label="Project" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
-            @if (_hasSavedReleasePat && !_showReleasePatField)
-            {
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
-                    <MudText Typo="Typo.body2">PAT: @_savedReleasePatMasked</MudText>
-                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => { _showReleasePatField = true; })">Change</MudButton>
-                </MudStack>
-            }
-            @if (_showReleasePatField || !_hasSavedReleasePat)
-            {
-                <MudTextField @bind-Value="_releasePat" Label="Personal Access Token" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2"
-                              Placeholder="PAT with Release scope" />
-            }
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2"
-                       Disabled="@(string.IsNullOrWhiteSpace(GetReleaseEffectivePat()) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject) || _releaseLoadingPipelines)"
-                       OnClick="@LoadReleasePipelines">
-                @(_releaseLoadingPipelines ? "Loading..." : "Load pipelines")
-            </MudButton>
-            @if (!string.IsNullOrEmpty(_releaseError))
-            {
-                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" CloseIconClicked="@(() => _releaseError = "")">@_releaseError</MudAlert>
-            }
-            @if (_releasePipelines.Count > 0)
-            {
-                <MudText Typo="Typo.subtitle2" Class="mt-4 mb-2">Select pipeline:</MudText>
-                <MudList T="string" Dense="true" Style="max-height:220px; overflow-y:auto">
-                    @foreach (var p in _releasePipelines)
-                    {
-                        <MudListItem T="string" OnClick="@(() => SelectReleasePipeline(p))">[@p.Id] @p.Name</MudListItem>
-                    }
-                </MudList>
-            }
-        }
-        @if (_releaseStep == 2 && _releaseDefinitionDetail != null)
-        {
-            <MudText Typo="Typo.body2" Class="mb-2">Pipeline: <strong>@_releaseDefinitionDetail.Name</strong></MudText>
-            <MudText Typo="Typo.subtitle2" Class="mb-2">Select artifact for Universal Package upload:</MudText>
-            <MudText Typo="Typo.caption" Color="Color.Default" Class="mb-2">
-                Choose the Universal Package artifact. Other artifacts (e.g. Build) will use latest version automatically.
-            </MudText>
-            <MudRadioGroup T="string" @bind-Value="_releaseSelectedAlias">
-                @foreach (var art in _releaseDefinitionDetail.Artifacts)
-                {
-                    <MudRadio T="string" Value="@art.Alias" Color="Color.Primary">
-                        <MudText Typo="Typo.body2">
-                            @art.Alias 
-                            <MudChip T="string" Size="Size.Small" Color="@(art.Type == "Build" ? Color.Info : Color.Primary)" Class="ml-2">@art.Type</MudChip>
-                        </MudText>
-                    </MudRadio>
-                }
-            </MudRadioGroup>
-            @if (!string.IsNullOrEmpty(_releaseSelectedAlias))
-            {
-                <MudSelect T="string" @bind-Value="_releaseFeedFromList" Label="Feed name (Azure Artifacts)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3"
-                           Placeholder="Select feed" HelperText="Select existing feed or «Other» to type a name."
-                           OnClose="@SyncReleaseFeedFromSelect">
-                    @foreach (var name in _releaseFeedSelectOptions)
-                    {
-                        <MudSelectItem T="string" Value="@name">@(name == ReleaseFeedOtherOption ? "— Other (type below) —" : name)</MudSelectItem>
-                    }
-                </MudSelect>
-                @if (_releaseFeedFromList == ReleaseFeedOtherOption)
-                {
-                    <MudTextField @bind-Value="_releaseFeed" Label="Custom feed name" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                  Placeholder="e.g. Packages or MyFeed" />
-                }
-                <MudTextField @bind-Value="_releasePackageName" Label="Universal package name" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                <MudTextField @bind-Value="_releaseVersion" Label="Version (e.g. 1.0.0)" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Package: @(_selectedReleasePackage?.Name ?? "") — will be uploaded then release started. Requires Azure CLI (az) for upload.</MudAlert>
-                @if (_releaseUploading)
-                {
-                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mt-2" />
-                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">Extracting and uploading can take several minutes. Please wait, do not close the window.</MudAlert>
-                }
-            }
-            @if (!string.IsNullOrEmpty(_releaseError))
-            {
-                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" CloseIconClicked="@(() => _releaseError = "")">@_releaseError</MudAlert>
-            }
-        }
-    </DialogContent>
-    <DialogActions>
-        @if (_releaseStep == 2)
-        {
-            <MudButton OnClick="@(() => { _releaseStep = 1; _releaseError = ""; })">Back</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary"
-                       Disabled="@(_releaseUploading || string.IsNullOrWhiteSpace(_releaseSelectedAlias) || string.IsNullOrWhiteSpace(GetReleaseFeedEffective()) || string.IsNullOrWhiteSpace(_releasePackageName) || string.IsNullOrWhiteSpace(_releaseVersion))"
-                       OnClick="@UploadAndStartRelease">
-                @(_releaseUploading ? "Uploading & starting..." : "Upload and Start Release")
-            </MudButton>
-        }
-        <MudButton OnClick="@CloseReleaseDialog">Cancel</MudButton>
-    </DialogActions>
-</MudDialog>
+@* Deploy via Release Pipeline â€” extracted component owns all org/project/PAT/pipeline/upload state
+   and its own hand-off result dialog. *@
+<ReleasePipelineDialog @bind-Visible="_releaseDialogOpen" Package="@_selectedReleasePackage" />
 
 @code {
     private List<Package> _packages = new();
@@ -340,33 +282,14 @@
     private HashSet<int> _selectedEnvIds = new();
     private bool _deploying;
     private bool _loading = true;
-    private string _pkgSearch = "";
-    private string _envSearch = "";
+    private string _pkgNameFilter = "";
+    private string _pkgTypeFilter = "";
+    private string _envNameFilter = "";
+    private string _envUrlFilter = "";
     private string _deployDevOpsUrl = "";
 
-    // Release Pipeline dialog
+    // Release Pipeline dialog (state lives in the ReleasePipelineDialog component).
     private bool _releaseDialogOpen;
-    private int _releaseStep = 1;
-    private string _releaseOrg = "";
-    private string _releaseProject = "";
-    private string _releasePat = "";
-    private bool _hasSavedReleasePat;
-    private bool _showReleasePatField;
-    private string _savedReleasePatMasked = "";
-    private bool _releaseLoadingPipelines;
-    private string _releaseError = "";
-    private List<ReleaseDefinitionInfo> _releasePipelines = new();
-    private int? _releaseSelectedDefId;
-    private ReleaseDefinitionDetail? _releaseDefinitionDetail;
-    private string _releaseSelectedAlias = "";
-    private string _releaseFeed = "";
-    private string _releasePackageName = "";
-    private string _releaseVersion = "";
-    private bool _releaseUploading;
-    private List<string> _releaseFeedNames = new();
-    private string _releaseFeedFromList = "";
-    private const string ReleaseFeedOtherOption = "__Other__";
-    private IEnumerable<string> _releaseFeedSelectOptions => _releaseFeedNames.Concat(new[] { ReleaseFeedOtherOption });
 
     private bool _canDeploy => _selectedPackageId.HasValue && _selectedEnvIds.Any() && !_deploying;
 
@@ -383,21 +306,28 @@
         _loading = false;
     }
 
-    // ===== Filter functions for MudTable =====
+    // ===== Per-column filters (each names its column and condition; no one-box search) =====
     private bool PkgFilter(Package p)
     {
-        if (string.IsNullOrWhiteSpace(_pkgSearch)) return true;
-        return p.Name.Contains(_pkgSearch, StringComparison.OrdinalIgnoreCase)
-            || p.PackageType.Contains(_pkgSearch, StringComparison.OrdinalIgnoreCase)
-            || p.OriginalFileName.Contains(_pkgSearch, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(_pkgNameFilter)
+            && !p.Name.Contains(_pkgNameFilter.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(_pkgTypeFilter)
+            && !string.Equals(p.PackageType, _pkgTypeFilter, StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
     }
 
     private bool EnvFilter(Models.Environment e)
     {
-        if (string.IsNullOrWhiteSpace(_envSearch)) return true;
-        return e.Name.Contains(_envSearch, StringComparison.OrdinalIgnoreCase)
-            || e.Url.Contains(_envSearch, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(_envNameFilter)
+            && !e.Name.Contains(_envNameFilter.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrWhiteSpace(_envUrlFilter)
+            && !e.Url.Contains(_envUrlFilter.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
     }
+
+    private IEnumerable<string> PackageTypeOptions =>
+        _packages.Select(p => p.PackageType).Where(t => !string.IsNullOrWhiteSpace(t))
+                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t);
 
     // ===== Row click =====
     private void OnPackageRowClick(TableRowClickEventArgs<Package> args)
@@ -434,272 +364,138 @@
     private async Task StartDeploy()
     {
         if (!_canDeploy) return;
+        var pkg = _packages.FirstOrDefault(p => p.Id == _selectedPackageId);
+        var envs = _environments.Where(e => _selectedEnvIds.Contains(e.Id)).OrderBy(e => e.Name).ToList();
+        if (pkg == null || envs.Count == 0) return;
+
+        // B1: preflight. Blocking problems stop the deploy; warnings are shown but allowed.
+        var (blockers, warnings) = Preflight(pkg, envs);
+        if (blockers.Count > 0)
+        {
+            await ConfirmDestructiveDialog.ShowAsync(DialogService,
+                title: "Cannot start deployment",
+                message: "Fix these problems first, then start the deployment again.",
+                impact: blockers,
+                confirmText: "Close",
+                confirmColor: Color.Primary);
+            return;
+        }
+
+        var prodEnvs = envs.Where(e => EnvironmentTypeDisplay.IsHighRisk(e.Type)).ToList();
+        var unclassified = envs.Where(e => e.Type == EnvironmentType.Unknown).ToList();
+        // E10: an unclassified (Unknown) environment â€” e.g. one created before the Type field existed â€”
+        // could actually be production, so guard it with the same typed confirmation as a Prod target.
+        var gated = envs.Where(e => EnvironmentTypeDisplay.IsHighRisk(e.Type) || e.Type == EnvironmentType.Unknown)
+                        .OrderBy(e => e.Name).ToList();
+
+        var impact = new List<string>();
+        impact.Add($"Package: {pkg.Name} (package type {pkg.PackageType})");
+        impact.AddRange(envs.Select(e =>
+            $"{e.Name} ({EnvironmentTypeDisplay.Label(e.Type)}), {e.Url}, {(e.HasServicePrincipal ? "service principal" : "interactive sign-in")}"));
+        impact.AddRange(warnings.Select(w => "Warning: " + w));
+        if (unclassified.Count > 0)
+            impact.Add($"Warning: type not set for {string.Join(", ", unclassified.Select(e => e.Name))} â€” treated as production (typed confirmation required). Set the type in Environments.");
+        if (prodEnvs.Count > 0)
+            impact.Insert(0, $"Production target: {string.Join(", ", prodEnvs.Select(e => e.Name))}");
+
+        // Multi-prod fix: the typed confirmation must cover EVERY gated target, not just the first.
+        // One gated env â†’ type its name; several â†’ type all names (comma-separated, alphabetical).
+        var typeToConfirm = gated.Count == 0 ? null : string.Join(", ", gated.Select(e => e.Name));
+        if (gated.Count > 1)
+            impact.Add($"Type all {gated.Count} target names, comma-separated, to confirm.");
+
+        var ok = await ConfirmDestructiveDialog.ShowAsync(DialogService,
+            title: prodEnvs.Count > 0 ? "Deploy to production"
+                 : gated.Count > 0 ? "Confirm deployment target"
+                 : "Start deployment",
+            message: $"Queue {pkg.Name} for {envs.Count} {(envs.Count == 1 ? "environment" : "environments")}. Installs start as workers become free.",
+            impact: impact,
+            confirmText: "Start deployment",
+            confirmColor: Color.Primary,
+            typeToConfirm: typeToConfirm);
+        if (!ok) return;
+
         _deploying = true;
         StateHasChanged();
         try
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
             var devOpsUrl = string.IsNullOrWhiteSpace(_deployDevOpsUrl) ? null : _deployDevOpsUrl.Trim();
-            foreach (var envId in _selectedEnvIds)
+            // B3: keep going after a failure and report per-environment results.
+            // A fresh DbContext per environment so one failed SaveChangesAsync can't leave an
+            // Added entity tracked and corrupt the next environment's insert.
+            var failed = new List<string>();
+            var queued = 0;
+            foreach (var env in envs)
             {
-                var d = new Deployment
+                try
                 {
-                    PackageId = _selectedPackageId!.Value,
-                    EnvironmentId = envId,
-                    Status = DeploymentStatus.Queued,
-                    QueuedAt = DateTime.UtcNow,
-                    DevOpsTaskUrl = devOpsUrl
-                };
-                db.Deployments.Add(d);
-                await db.SaveChangesAsync();
-                await Orchestrator.EnqueueAsync(d.Id);
+                    await using var db = await DbFactory.CreateDbContextAsync();
+                    var d = new Deployment
+                    {
+                        PackageId = pkg.Id,
+                        EnvironmentId = env.Id,
+                        Status = DeploymentStatus.Queued,
+                        QueuedAt = DateTime.UtcNow,
+                        DevOpsTaskUrl = devOpsUrl
+                    };
+                    db.Deployments.Add(d);
+                    await db.SaveChangesAsync();
+                    try
+                    {
+                        await Orchestrator.EnqueueAsync(d.Id);
+                    }
+                    catch (Exception enqueueEx)
+                    {
+                        // V2-2: the row is already persisted as Queued but never reached the worker's
+                        // queue (e.g. the channel was completed on shutdown). Leaving it Queued would let
+                        // startup recovery re-queue and install it later — a deployment the user was told
+                        // failed. Mark it Failed so recovery skips it.
+                        d.Status = DeploymentStatus.Failed;
+                        d.CompletedAt = DateTime.UtcNow;
+                        d.ErrorMessage = $"Could not queue for deployment: {ExceptionHelper.GetDisplayMessage(enqueueEx)}";
+                        try { await db.SaveChangesAsync(); } catch { /* best effort — do not mask the original error */ }
+                        throw;
+                    }
+                    queued++;
+                }
+                catch (Exception ex)
+                {
+                    failed.Add($"{env.Name} ({ExceptionHelper.GetDisplayMessage(ex)})");
+                }
             }
-            Snackbar.Add($"Queued for {_selectedEnvIds.Count} environment(s).", Severity.Success);
-            Nav.NavigateTo("/deployments");
+            if (failed.Count == 0)
+                Snackbar.Add($"Queued {queued} of {envs.Count}.", Severity.Success);
+            else
+                Snackbar.Add($"Queued {queued} of {envs.Count}. Failed: {string.Join("; ", failed)}",
+                    queued > 0 ? Severity.Warning : Severity.Error);
+            if (queued > 0) Nav.NavigateTo("/deployments");
         }
         catch (Exception ex) { Snackbar.Add($"Error: {ExceptionHelper.GetDisplayMessage(ex)}", Severity.Error); }
         finally { _deploying = false; }
     }
 
-    // ===== Release Pipeline dialog =====
-    private void OpenReleasePipelineDialog()
+    private static (List<string> Blockers, List<string> Warnings) Preflight(Package pkg, List<Models.Environment> envs)
     {
-        _releaseStep = 1;
-        _releaseOrg = SettingsSvc.AzureDevOpsOrganization ?? "";
-        _releaseProject = SettingsSvc.AzureDevOpsProject ?? "";
-        _releasePat = "";
-        _releaseError = "";
-        _releasePipelines.Clear();
-        _releaseSelectedDefId = null;
-        _releaseDefinitionDetail = null;
-        _releaseSelectedAlias = "";
-        _releaseFeedNames.Clear();
-        _releaseFeedFromList = ReleaseFeedOtherOption;
-        _releaseFeed = string.IsNullOrWhiteSpace(SettingsSvc.ReleasePipelineFeedName) ? "Packages" : SettingsSvc.ReleasePipelineFeedName;
-        _releasePackageName = _selectedReleasePackage?.Name ?? "";
-        _releaseVersion = $"1.0.{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
-        _hasSavedReleasePat = !string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted);
-        _showReleasePatField = false;
-        try
+        var blockers = new List<string>();
+        var warnings = new List<string>();
+        // Single source of truth for package types (PackageTypes), not a local copy.
+        if (PackageTypes.NormalizeRequested(pkg.PackageType) == null)
+            blockers.Add($"Package type '{(string.IsNullOrWhiteSpace(pkg.PackageType) ? "empty" : pkg.PackageType)}' is not deployable. Re-upload the package or set its package type.");
+        else if (!PackageTypes.IsUnified(pkg.PackageType))
         {
-            _savedReleasePatMasked = _hasSavedReleasePat ? SecretSvc.MaskSecret(SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted)) : "";
+            warnings.Add(string.Equals(pkg.PackageType, PackageTypes.Other, StringComparison.OrdinalIgnoreCase)
+                ? "Package type Other will be converted to Unified before deployment; conversion may fail."
+                : $"Package type {pkg.PackageType} will be converted to Unified before deployment.");
         }
-        catch { _savedReleasePatMasked = "****"; }
-        _releaseDialogOpen = true;
-    }
-
-    private string? GetReleaseEffectivePat()
-    {
-        if (!string.IsNullOrWhiteSpace(_releasePat)) return _releasePat.Trim();
-        if (!_hasSavedReleasePat || string.IsNullOrEmpty(SettingsSvc.AzureDevOpsPatEncrypted)) return null;
-        try { return SecretSvc.Decrypt(SettingsSvc.AzureDevOpsPatEncrypted); }
-        catch { return null; }
-    }
-
-    private async Task LoadReleasePipelines()
-    {
-        var pat = GetReleaseEffectivePat();
-        if (string.IsNullOrEmpty(pat) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject))
+        foreach (var e in envs)
         {
-            _releaseError = "Enter Organization, Project, and PAT.";
-            return;
+            var hasApp = !string.IsNullOrWhiteSpace(e.ApplicationId);
+            var hasSecret = !string.IsNullOrWhiteSpace(e.ClientSecretEncrypted);
+            if (hasApp != hasSecret)
+                blockers.Add($"{e.Name}: service principal is incomplete ({(hasApp ? "client secret" : "application ID")} missing). Edit the environment.");
+            else if (e.HasServicePrincipal && string.IsNullOrWhiteSpace(e.TenantId))
+                blockers.Add($"{e.Name}: service principal needs a tenant ID. Edit the environment.");
         }
-        _releaseLoadingPipelines = true;
-        _releaseError = "";
-        StateHasChanged();
-        try
-        {
-            _releasePipelines = await ReleaseService.ListReleaseDefinitionsAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pat);
-            if (_releasePipelines.Count == 0) _releaseError = "No release pipelines found.";
-        }
-        catch (Exception ex)
-        {
-            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
-        }
-        finally
-        {
-            _releaseLoadingPipelines = false;
-            StateHasChanged();
-        }
-    }
-
-    private async Task SelectReleasePipeline(ReleaseDefinitionInfo pipeline)
-    {
-        var pat = GetReleaseEffectivePat();
-        if (string.IsNullOrEmpty(pat)) return;
-        _releaseSelectedDefId = pipeline.Id;
-        _releaseError = "";
-        try
-        {
-            _releaseDefinitionDetail = await ReleaseService.GetReleaseDefinitionAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pipeline.Id, pat);
-            if (_releaseDefinitionDetail == null || _releaseDefinitionDetail.Artifacts.Count == 0)
-            {
-                _releaseError = "Could not load pipeline details or no artifacts.";
-                return;
-            }
-            _releaseSelectedAlias = _releaseDefinitionDetail.Artifacts[0].Alias;
-            _releaseStep = 2;
-            await LoadReleaseFeedsAsync();
-        }
-        catch (Exception ex)
-        {
-            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
-        }
-        StateHasChanged();
-    }
-
-    private async Task LoadReleaseFeedsAsync()
-    {
-        var pat = GetReleaseEffectivePat();
-        if (string.IsNullOrEmpty(pat) || string.IsNullOrWhiteSpace(_releaseOrg) || string.IsNullOrWhiteSpace(_releaseProject))
-            return;
-        StateHasChanged();
-        try
-        {
-            var projectFeeds = await ReleaseService.GetFeedNamesAsync(_releaseOrg.Trim(), _releaseProject.Trim(), pat);
-            var orgFeeds = await ReleaseService.GetFeedNamesOrgLevelAsync(_releaseOrg.Trim(), pat);
-            var combined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var f in projectFeeds) combined.Add(f);
-            foreach (var f in orgFeeds) combined.Add(f);
-            _releaseFeedNames = combined.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
-            _releaseFeedFromList = _releaseFeedNames.Contains(_releaseFeed, StringComparer.OrdinalIgnoreCase)
-                ? _releaseFeedNames.First(f => string.Equals(f, _releaseFeed, StringComparison.OrdinalIgnoreCase))
-                : ReleaseFeedOtherOption;
-        }
-        catch
-        {
-            _releaseFeedNames = new List<string>();
-            _releaseFeedFromList = ReleaseFeedOtherOption;
-        }
-        finally
-        {
-            StateHasChanged();
-        }
-    }
-
-    private void SyncReleaseFeedFromSelect()
-    {
-        if (!string.IsNullOrEmpty(_releaseFeedFromList) && _releaseFeedFromList != ReleaseFeedOtherOption)
-            _releaseFeed = _releaseFeedFromList;
-    }
-
-    private string GetReleaseFeedEffective() => _releaseFeedFromList == ReleaseFeedOtherOption ? _releaseFeed : (_releaseFeedFromList ?? "");
-
-    private async Task UploadAndStartRelease()
-    {
-        var pat = GetReleaseEffectivePat();
-        var pkg = _selectedReleasePackage;
-        if (string.IsNullOrEmpty(pat) || _releaseDefinitionDetail == null || string.IsNullOrWhiteSpace(_releaseSelectedAlias) ||
-            string.IsNullOrWhiteSpace(GetReleaseFeedEffective()) || string.IsNullOrWhiteSpace(_releasePackageName) || string.IsNullOrWhiteSpace(_releaseVersion) ||
-            pkg == null || !File.Exists(pkg.StoredFilePath))
-        {
-            _releaseError = "Missing PAT, pipeline artifact, feed, package name, version, or package file.";
-            return;
-        }
-        _releaseUploading = true;
-        _releaseError = "";
-        StateHasChanged();
-        try
-        {
-            var feedName = GetReleaseFeedEffective().Trim();
-            var feedsExist = _releaseFeedNames.Contains(feedName, StringComparer.OrdinalIgnoreCase);
-            if (!feedsExist)
-            {
-                var createResult = await DialogService.ShowMessageBox(
-                    "Feed not found",
-                    $"Feed '{feedName}' does not exist in this project. Create it now?",
-                    yesText: "Create", cancelText: "Cancel");
-                if (createResult != true)
-                {
-                    _releaseError = "Feed not found. Create it in Azure DevOps Artifacts or choose another feed.";
-                    return;
-                }
-                var created = await ReleaseService.CreateFeedAsync(_releaseOrg.Trim(), _releaseProject.Trim(), feedName, pat);
-                if (!created)
-                {
-                    _releaseError = "Could not create feed. Check PAT has Packaging (Read, write) and try again.";
-                    return;
-                }
-                Snackbar.Add($"Feed '{feedName}' created.", Severity.Info);
-            }
-
-            var (uploadOk, version, uploadErr) = await ReleaseService.UploadUniversalPackageAsync(
-                _releaseOrg.Trim(), _releaseProject.Trim(), feedName, _releasePackageName.Trim(), _releaseVersion.Trim(),
-                pkg.StoredFilePath, pat);
-            if (!uploadOk)
-            {
-                _releaseError = uploadErr ?? "Upload failed.";
-                return;
-            }
-            var result = await ReleaseService.CreateReleaseAsync(
-                _releaseOrg.Trim(), _releaseProject.Trim(), _releaseDefinitionDetail.Id,
-                $"DeployPortal: {pkg.Name} v{version}",
-                new List<(string, string)> { (_releaseSelectedAlias, version!) },
-                pat);
-            if (result.IsSuccess && result.ReleaseUrl != null)
-            {
-                SettingsSvc.SaveReleasePipelineFeedName(feedName);
-                
-                // Record in deployment history
-                await using var ctx = await DbFactory.CreateDbContextAsync();
-                var releasePipelineEnv = await ctx.Environments.FirstOrDefaultAsync(e => e.Name == "Release Pipeline");
-                var deployment = new Deployment
-                {
-                    PackageId = pkg.Id,
-                    EnvironmentId = releasePipelineEnv?.Id ?? 1,
-                    Status = DeploymentStatus.Success,
-                    QueuedAt = DateTime.UtcNow,
-                    StartedAt = DateTime.UtcNow,
-                    CompletedAt = DateTime.UtcNow,
-                    ReleaseUrl = result.ReleaseUrl,
-                    DevOpsTaskUrl = pkg.DevOpsTaskUrl
-                };
-                ctx.Deployments.Add(deployment);
-                await ctx.SaveChangesAsync();
-
-                Snackbar.Add($"Release created successfully!", Severity.Success);
-                await DialogService.ShowMessageBox(
-                    "Release Started",
-                    $"Release has been created and started in Azure DevOps.\n\nRelease URL:\n{result.ReleaseUrl}",
-                    options: new MudBlazor.DialogOptions { MaxWidth = MudBlazor.MaxWidth.Medium });
-                CloseReleaseDialog();
-            }
-            else
-                _releaseError = result.ErrorMessage ?? "Failed to create release.";
-        }
-        catch (Exception ex)
-        {
-            _releaseError = ExceptionHelper.GetDisplayMessage(ex);
-        }
-        finally
-        {
-            _releaseUploading = false;
-            StateHasChanged();
-        }
-    }
-
-    private void CloseReleaseDialog()
-    {
-        _releaseDialogOpen = false;
-    }
-
-    // ===== Helpers =====
-    private static string FormatSize(long b)
-    {
-        if (b < 1024) return $"{b} B";
-        if (b < 1024 * 1024) return $"{b / 1024.0:F1} KB";
-        if (b < 1024L * 1024 * 1024) return $"{b / 1024.0 / 1024.0:F1} MB";
-        return $"{b / 1024.0 / 1024.0 / 1024.0:F2} GB";
-    }
-
-    private static Color PkgTypeColor(string t)
-    {
-        // W2.4 (EPIC-UI-OVERLAP-FIX): Merged → Warning (visually
-        // distinct: yellow chip = "this is a synthetic package made
-        // from multiple sources, double-check before deploy"). Unified
-        // → Success (deployable as-is). Default → grey.
-        if (t == "Merged") return Color.Warning;
-        if (t == "Unified") return Color.Success;
-        return Color.Default;
+        return (blockers, warnings);
     }
 }

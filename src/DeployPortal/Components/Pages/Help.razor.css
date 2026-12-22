@@ -1,0 +1,10 @@
+.dp-step-number {
+    color: var(--mud-palette-primary-text);
+    font-size: var(--mud-typography-body2-size);
+    font-weight: 500;
+    line-height: 1;
+}
+
+.dp-col-label {
+    width: 200px;
+}

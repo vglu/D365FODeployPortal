@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using DeployPortal.Components;
 using DeployPortal.Data;
 using DeployPortal.Models;
 using DeployPortal.PackageOps;
@@ -56,7 +57,7 @@ public class PackageService
     }
 
     /// <summary>
-    /// Uploads a package file. If packageType is null, auto-detects LCS vs Unified.
+    /// Uploads a package file. If packageType is null, "Auto" or not a package type, auto-detects it.
     /// </summary>
     public async Task<Package> UploadAsync(string fileName, Stream fileStream, string? packageType = null, string? devOpsTaskUrl = null)
     {
@@ -71,7 +72,7 @@ public class PackageService
         }
 
         var fileInfo = new FileInfo(storedPath);
-        var detectedType = packageType ?? DetectPackageType(storedPath);
+        var detectedType = PackageTypes.NormalizeRequested(packageType) ?? DetectPackageType(storedPath);
 
         var package = new Package
         {
@@ -172,7 +173,7 @@ public class PackageService
     /// </summary>
     public async Task<Package> ConvertToUnifiedAsync(Package sourcePackage, Action<string>? onLog = null)
     {
-        if (sourcePackage.PackageType != "LCS" && sourcePackage.PackageType != "Merged")
+        if (!PackageTypes.IsLcsLayout(sourcePackage.PackageType))
             throw new InvalidOperationException($"Cannot convert {sourcePackage.PackageType} package to Unified.");
 
         if (!File.Exists(sourcePackage.StoredFilePath))
@@ -201,7 +202,7 @@ public class PackageService
                 OriginalFileName = outputName,
                 StoredFilePath = outputPath,
                 FileSizeBytes = fileInfo.Length,
-                PackageType = "Unified",
+                PackageType = PackageTypes.Unified,
                 UploadedAt = DateTime.UtcNow,
                 ParentMergeFromId = sourcePackage.Id,
                 MergeSourceNames = System.Text.Json.JsonSerializer.Serialize(
@@ -221,7 +222,7 @@ public class PackageService
                 await db.SaveChangesAsync();
             }
 
-            onLog?.Invoke($"Conversion complete: {pkg.Name} ({FormatSizeStatic(fileInfo.Length)})");
+            onLog?.Invoke($"Conversion complete: {pkg.Name} ({SizeDisplay.Format(fileInfo.Length)})");
             _logger.LogInformation("Package converted: {Source} → {Name}", sourcePackage.Name, pkg.Name);
             return pkg;
         }
@@ -236,7 +237,7 @@ public class PackageService
     /// </summary>
     public async Task<Package> ConvertToLcsAsync(Package sourcePackage, Action<string>? onLog = null)
     {
-        if (sourcePackage.PackageType != "Unified")
+        if (!PackageTypes.IsUnified(sourcePackage.PackageType))
             throw new InvalidOperationException($"Cannot convert {sourcePackage.PackageType} to LCS.");
 
         if (!File.Exists(sourcePackage.StoredFilePath))
@@ -266,7 +267,7 @@ public class PackageService
                 OriginalFileName = outputName,
                 StoredFilePath = outputPath,
                 FileSizeBytes = fileInfo.Length,
-                PackageType = "LCS",
+                PackageType = PackageTypes.Lcs,
                 UploadedAt = DateTime.UtcNow,
                 ParentMergeFromId = sourcePackage.Id,
                 MergeSourceNames = System.Text.Json.JsonSerializer.Serialize(
@@ -286,7 +287,7 @@ public class PackageService
                 await db.SaveChangesAsync();
             }
 
-            onLog?.Invoke($"Conversion complete: {pkg.Name} ({FormatSizeStatic(fileInfo.Length)})");
+            onLog?.Invoke($"Conversion complete: {pkg.Name} ({SizeDisplay.Format(fileInfo.Length)})");
             _logger.LogInformation("Package converted: {Source} → {Name}", sourcePackage.Name, pkg.Name);
             return pkg;
         }
@@ -303,14 +304,6 @@ public class PackageService
     {
         var licFiles = PackageAnalyzer.DetectLicenseFiles(zipPath);
         return licFiles.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(licFiles) : null;
-    }
-
-    private static string FormatSizeStatic(long b)
-    {
-        if (b < 1024) return $"{b} B";
-        if (b < 1024 * 1024) return $"{b / 1024.0:F1} KB";
-        if (b < 1024L * 1024 * 1024) return $"{b / 1024.0 / 1024.0:F1} MB";
-        return $"{b / 1024.0 / 1024.0 / 1024.0:F2} GB";
     }
 
     public async Task DeleteAsync(int id)
@@ -407,7 +400,7 @@ public class PackageService
         if (package == null || !File.Exists(package.StoredFilePath))
             throw new FileNotFoundException("Package not found.");
 
-        if (package.PackageType == "Unified")
+        if (PackageTypes.IsUnified(package.PackageType))
         {
             // Extract package, inject licenses into managed ZIPs, re-pack
             var tempDir = Path.Combine(_settings.TempWorkingDir, $"lic_inject_{Guid.NewGuid():N}");

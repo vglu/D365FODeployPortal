@@ -5,42 +5,186 @@
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject NavigationManager Nav
 
-<PageTitle>D365FO Deploy Portal</PageTitle>
+<PageTitle>Dashboard</PageTitle>
 
-<MudText Typo="Typo.h4" Class="mb-4">Dashboard</MudText>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-4">Dashboard</MudText>
 
-<MudAlert Class="mb-4" Severity="Severity.Info" Dense="false" Variant="Variant.Outlined">
-    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Style="flex-wrap: wrap; gap: 8px;">
-        <span>
-            <strong>API &amp; automation:</strong> interactive docs
-            <MudLink Href="@_swaggerUrl" Target="_blank" Class="ml-1 font-weight-medium">Swagger (@_swaggerUrl)</MudLink>
-            — upload packages, convert LCS↔Unified, merge, download. CLI without web UI: <code>docker run ... convert /data/input.zip /data/output.zip</code>. See below.
-        </span>
-        <MudButton Href="@_swaggerUrl" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Api">
-            Open Swagger
-        </MudButton>
-    </MudStack>
-</MudAlert>
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mb-4" aria-label="Loading dashboard" />
+    <MudGrid>
+        @for (var i = 0; i < 3; i++)
+        {
+            <MudItem xs="12" sm="4">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="84px" />
+            </MudItem>
+        }
+    </MudGrid>
+}
+else if (_loadError != null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4" Variant="Variant.Outlined">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+            <span>Couldn't load the dashboard: @_loadError</span>
+            <MudButton Variant="Variant.Filled" Color="Color.Error" Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.Refresh" OnClick="RetryAsync">Retry</MudButton>
+        </MudStack>
+    </MudAlert>
+}
+else
+{
+    @if (_packageCount == 0 && _deployCount == 0)
+    {
+        <MudPaper Class="pa-6 mb-4 dp-empty-state" Elevation="0" Outlined="true">
+            <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Size="Size.Large" Color="Color.Primary" />
+            <MudText Typo="Typo.h6" Class="mt-2">Nothing here yet</MudText>
+            <MudText Typo="Typo.body2" Class="mb-4">Upload a package, then deploy it to one of your environments.</MudText>
+            <MudStack Row="true" Justify="Justify.Center" Spacing="2" Class="flex-wrap">
+                <MudButton Href="/deploy" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.RocketLaunch">Deploy your first package</MudButton>
+                <MudButton Href="/packages" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Upload">Upload a package</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+    else if (_failedRecent > 0 || _needsReviewCount > 0 || _activeCount > 0)
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Needs attention</MudText>
+        @* TODO wave: preset History status filter *@
+        <MudStack Spacing="2" Class="mb-4">
+            @if (_failedRecent > 0)
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                    <span class="dp-attention-actions">
+                        <span><strong>@_failedRecent</strong> failed in the last 7 days</span>
+                        <MudLink Href="/deployments">View in History</MudLink>
+                    </span>
+                </MudAlert>
+            }
+            @if (_needsReviewCount > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true">
+                    <span class="dp-attention-actions">
+                        <span><strong>@_needsReviewCount</strong> @(_needsReviewCount == 1 ? "needs" : "need") review</span>
+                        <MudLink Href="/deployments">View in History</MudLink>
+                    </span>
+                </MudAlert>
+            }
+            @if (_activeCount > 0)
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true">
+                    <span class="dp-attention-actions">
+                        <span><strong>@_activeCount</strong> running or queued now</span>
+                        <MudLink Href="/deployments">View in History</MudLink>
+                    </span>
+                </MudAlert>
+            }
+        </MudStack>
+    }
 
-<MudExpansionPanels Class="mb-4" Elevation="1">
-    <MudExpansionPanel Text="How to use: CLI, Swagger, curl, pipeline" Icon="@Icons.Material.Filled.Help" iconcolor="Color.Primary" initiallyexpanded="true">
+    @if (_toolWarnings.Count > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-4" Icon="@Icons.Material.Filled.Warning">
+            <MudText Typo="Typo.body1" Class="mb-1 font-weight-bold">Setup required</MudText>
+            @foreach (var w in _toolWarnings)
+            {
+                <MudText Typo="Typo.body2">@w</MudText>
+            }
+            <MudButton Variant="Variant.Text" Color="Color.Warning" Href="/settings" Class="mt-1"
+                       StartIcon="@Icons.Material.Filled.Settings" Size="Size.Small">Go to Settings</MudButton>
+        </MudAlert>
+    }
+
+    <MudGrid>
+        <MudItem xs="12" sm="4">
+            <MudLink Href="/packages" Class="dp-stat-link" aria-label='@($"{Plural(_packageCount, "package", "packages")} — open Packages")'>
+                <MudPaper Class="pa-4 dp-stat-card" Elevation="2">
+                    <MudStack Row="true" AlignItems="AlignItems.Center">
+                        <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Large" Color="Color.Primary" />
+                        <div>
+                            <MudText Typo="Typo.h4">@_packageCount</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Default">Packages</MudText>
+                        </div>
+                    </MudStack>
+                </MudPaper>
+            </MudLink>
+        </MudItem>
+
+        <MudItem xs="12" sm="4">
+            <MudLink Href="/environments" Class="dp-stat-link" aria-label='@($"{Plural(_envCount, "environment", "environments")} — open Environments")'>
+                <MudPaper Class="pa-4 dp-stat-card" Elevation="2">
+                    <MudStack Row="true" AlignItems="AlignItems.Center">
+                        <MudIcon Icon="@Icons.Material.Filled.Cloud" Size="Size.Large" Color="Color.Success" />
+                        <div>
+                            <MudText Typo="Typo.h4">@_envCount</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Default">Environments</MudText>
+                        </div>
+                    </MudStack>
+                </MudPaper>
+            </MudLink>
+        </MudItem>
+
+        <MudItem xs="12" sm="4">
+            <MudLink Href="/deployments" Class="dp-stat-link" aria-label='@($"{Plural(_deployCount, "deployment", "deployments")} — open History")'>
+                <MudPaper Class="pa-4 dp-stat-card" Elevation="2">
+                    <MudStack Row="true" AlignItems="AlignItems.Center">
+                        <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Size="Size.Large" Color="Color.Warning" />
+                        <div>
+                            <MudText Typo="Typo.h4">@_deployCount</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Default">Deployments</MudText>
+                        </div>
+                    </MudStack>
+                </MudPaper>
+            </MudLink>
+        </MudItem>
+    </MudGrid>
+
+    @if (_recentDeployments.Any())
+    {
+        <MudText Typo="Typo.h5" Class="mt-6 mb-3">Recent deployments</MudText>
+        <MudTable Items="@_recentDeployments" Dense="true" Hover="true" Elevation="2"
+                  OnRowClick="@((TableRowClickEventArgs<Deployment> args) => { if (args?.Item != null) Nav.NavigateTo($"/deployments/{args.Item.Id}"); })">
+            <HeaderContent>
+                <MudTh>Package</MudTh>
+                <MudTh>Environment</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh>Date</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>@context.Package.Name</MudTd>
+                <MudTd>@context.Environment.Name</MudTd>
+                <MudTd>
+                    <StatusChip Status="@context.Status" />
+                </MudTd>
+                <MudTd>
+                    <MudTooltip Text="@TimeDisplay.Relative(context.QueuedAt)">@TimeDisplay.Utc(context.QueuedAt)</MudTooltip>
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    }
+}
+
+<MudExpansionPanels Class="mt-6" Elevation="1">
+    <MudExpansionPanel Text="How to use: CLI, Swagger, curl, pipeline" Icon="@Icons.Material.Filled.Help">
         <MudStack Spacing="3">
-            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">Container CLI (convert without web UI)</MudText>
+            <MudText Typo="Typo.h6">Container CLI (convert without web UI)</MudText>
             <MudText Typo="Typo.body2">Run the container with <code>convert</code> and a mounted folder. Input and output paths are given inside the container.</MudText>
             <MudPaper Class="pa-3 code-block" Elevation="0">
                 <pre class="ma-0">@GetCliExampleStatic()</pre>
             </MudPaper>
 
-            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">Swagger (API documentation)</MudText>
-            <MudText Typo="Typo.body2">Interactive documentation and request testing:</MudText>
-            <MudLink Href="@_swaggerUrl" Target="_blank" Class="font-weight-medium">@_swaggerUrl</MudLink>
+            <MudText Typo="Typo.h6">Swagger (API documentation)</MudText>
+            <MudText Typo="Typo.body2">Interactive documentation and request testing: upload packages, convert LCS↔Unified, merge, download.</MudText>
+            <div>
+                <MudButton Href="@_swaggerUrl" Target="_blank" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Api">
+                    Open Swagger
+                </MudButton>
+            </div>
 
-            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">Example curl: upload → convert → download</MudText>
+            <MudText Typo="Typo.h6">Example curl: upload → convert → download</MudText>
             <MudPaper Class="pa-3 code-block" Elevation="0">
                 <pre class="ma-0">@GetCurlExampleFromBaseUrl()</pre>
             </MudPaper>
 
-            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">Example in pipeline (Azure DevOps / GitLab CI)</MudText>
+            <MudText Typo="Typo.h6">Example in pipeline (Azure DevOps / GitLab CI)</MudText>
             <MudPaper Class="pa-3 code-block" Elevation="0">
                 <pre class="ma-0">@GetPipelineExampleStatic()</pre>
             </MudPaper>
@@ -48,102 +192,21 @@
     </MudExpansionPanel>
 </MudExpansionPanels>
 
-@if (_toolWarnings.Count > 0)
-{
-    <MudAlert Severity="Severity.Warning" Class="mb-4" Dense="false"
-              Icon="@Icons.Material.Filled.Warning">
-        <MudText Typo="Typo.subtitle2" Class="mb-1">Setup required</MudText>
-        @foreach (var w in _toolWarnings)
-        {
-            <MudText Typo="Typo.body2">@w</MudText>
-        }
-        <MudButton Variant="Variant.Text" Color="Color.Warning" Href="/settings" Class="mt-1"
-                   StartIcon="@Icons.Material.Filled.Settings" Size="Size.Small">
-            Go to Settings
-        </MudButton>
-    </MudAlert>
-}
-
-<MudGrid>
-    <MudItem xs="12" sm="4">
-        <MudPaper Class="pa-4 dp-stat-card" Elevation="2" role="link" tabindex="0"
-                  aria-label="@($"{_packageCount} packages — open Packages")"
-                  @onclick="@(() => Nav.NavigateTo("/packages"))"
-                  @onkeydown="@(e => OnStatCardKey(e, "/packages"))">
-            <MudStack Row="true" AlignItems="AlignItems.Center">
-                <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Large" Color="Color.Primary" />
-                <div>
-                    <MudText Typo="Typo.h4">@_packageCount</MudText>
-                    <MudText Typo="Typo.body2" Color="Color.Default">Packages</MudText>
-                </div>
-            </MudStack>
-        </MudPaper>
-    </MudItem>
-
-    <MudItem xs="12" sm="4">
-        <MudPaper Class="pa-4 dp-stat-card" Elevation="2" role="link" tabindex="0"
-                  aria-label="@($"{_envCount} environments — open Environments")"
-                  @onclick="@(() => Nav.NavigateTo("/environments"))"
-                  @onkeydown="@(e => OnStatCardKey(e, "/environments"))">
-            <MudStack Row="true" AlignItems="AlignItems.Center">
-                <MudIcon Icon="@Icons.Material.Filled.Cloud" Size="Size.Large" Color="Color.Success" />
-                <div>
-                    <MudText Typo="Typo.h4">@_envCount</MudText>
-                    <MudText Typo="Typo.body2" Color="Color.Default">Environments</MudText>
-                </div>
-            </MudStack>
-        </MudPaper>
-    </MudItem>
-
-    <MudItem xs="12" sm="4">
-        <MudPaper Class="pa-4 dp-stat-card" Elevation="2" role="link" tabindex="0"
-                  aria-label="@($"{_deployCount} deployments — open History")"
-                  @onclick="@(() => Nav.NavigateTo("/deployments"))"
-                  @onkeydown="@(e => OnStatCardKey(e, "/deployments"))">
-            <MudStack Row="true" AlignItems="AlignItems.Center">
-                <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Size="Size.Large" Color="Color.Warning" />
-                <div>
-                    <MudText Typo="Typo.h4">@_deployCount</MudText>
-                    <MudText Typo="Typo.body2" Color="Color.Default">Deployments</MudText>
-                </div>
-            </MudStack>
-        </MudPaper>
-    </MudItem>
-</MudGrid>
-
-@if (_recentDeployments.Any())
-{
-    <MudText Typo="Typo.h5" Class="mt-6 mb-3">Recent Deployments</MudText>
-    <MudTable Items="@_recentDeployments" Dense="true" Hover="true" Elevation="2"
-              OnRowClick="@((TableRowClickEventArgs<Deployment> args) => { if (args?.Item != null) Nav.NavigateTo($"/deployments/{args.Item.Id}"); })">
-        <HeaderContent>
-            <MudTh>Package</MudTh>
-            <MudTh>Environment</MudTh>
-            <MudTh>Status</MudTh>
-            <MudTh>Date</MudTh>
-        </HeaderContent>
-        <RowTemplate>
-            <MudTd>@context.Package.Name</MudTd>
-            <MudTd>@context.Environment.Name</MudTd>
-            <MudTd>
-                <MudChip T="string" Size="Size.Small"
-                         Color="@GetStatusColor(context.Status)">
-                    @context.Status
-                </MudChip>
-            </MudTd>
-            <MudTd>@context.QueuedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</MudTd>
-        </RowTemplate>
-    </MudTable>
-}
-
 @code {
     private int _packageCount;
     private int _envCount;
     private int _deployCount;
     private List<Deployment> _recentDeployments = new();
     private List<string> _toolWarnings = new();
+    private bool _loading = true;
+    private string? _loadError;
+    private int _failedRecent;
+    private int _needsReviewCount;
+    private int _activeCount;
     private string _baseUrl = "";
     private string _swaggerUrl = "";
+
+    private static string Plural(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
 
     protected override void OnInitialized()
     {
@@ -154,41 +217,55 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // Check tool configuration
-        var toolStatus = SettingsSvc.ValidateTools();
-        _toolWarnings = toolStatus.Where(t => !t.Exists).Select(t => $"{t.Name}: {t.Message}").ToList();
-        var packages = await PkgService.GetAllAsync();
-        _packageCount = packages.Count;
-
-        var envs = await EnvService.GetAllAsync();
-        _envCount = envs.Count;
-
-        await using var db = await DbFactory.CreateDbContextAsync();
-        _deployCount = await db.Deployments.Where(d => !d.IsArchived).CountAsync();
-        _recentDeployments = await db.Deployments
-            .Where(d => !d.IsArchived)
-            .Include(d => d.Package)
-            .Include(d => d.Environment)
-            .OrderByDescending(d => d.QueuedAt)
-            .Take(10)
-            .ToListAsync();
+        await LoadAsync();
     }
 
-    private void OnStatCardKey(KeyboardEventArgs e, string url)
+    private async Task RetryAsync()
     {
-        if (e.Key == "Enter" || e.Key == " ")
-            Nav.NavigateTo(url);
+        await LoadAsync();
     }
 
-    private Color GetStatusColor(DeploymentStatus status) => status switch
+    private async Task LoadAsync()
     {
-        DeploymentStatus.Success => Color.Success,
-        DeploymentStatus.Failed => Color.Error,
-        DeploymentStatus.Cancelled => Color.Warning,
-        DeploymentStatus.Deploying => Color.Info,
-        DeploymentStatus.Converting => Color.Info,
-        DeploymentStatus.Merging => Color.Info,
-        DeploymentStatus.Queued => Color.Default,
-        _ => Color.Default
-    };
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            // Check tool configuration
+            var toolStatus = SettingsSvc.ValidateTools();
+            _toolWarnings = toolStatus.Where(t => !t.Exists).Select(t => $"{t.Name}: {t.Message}").ToList();
+            var packages = await PkgService.GetAllAsync();
+            _packageCount = packages.Count;
+
+            var envs = await EnvService.GetAllAsync();
+            _envCount = envs.Count;
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var live = db.Deployments.Where(d => !d.IsArchived);
+            _deployCount = await live.CountAsync();
+
+            var cutoff = DateTime.UtcNow.AddDays(-7);
+            _failedRecent = await live.CountAsync(d => d.Status == DeploymentStatus.Failed && d.QueuedAt >= cutoff);
+            _needsReviewCount = await live.CountAsync(d => d.Status == DeploymentStatus.NeedsReview);
+            var byStatus = await live.GroupBy(d => d.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToListAsync();
+            _activeCount = byStatus.Where(x => DeploymentStatusRules.IsActive(x.Status)).Sum(x => x.Count);
+
+            _recentDeployments = await live
+                .Include(d => d.Package)
+                .Include(d => d.Environment)
+                .OrderByDescending(d => d.QueuedAt)
+                .Take(10)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
 }

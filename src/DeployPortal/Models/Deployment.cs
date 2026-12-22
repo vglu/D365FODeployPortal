@@ -49,5 +49,12 @@ public class Deployment
     /// </summary>
     public DateTime? ArchivedAt { get; set; }
 
+    /// <summary>
+    /// E2: true when this run was a simulation (Settings → Simulate deployment). The package was NOT
+    /// installed — PAC auth and the connection check ran, then the install was skipped. Shown with a
+    /// distinct "Simulated" chip so a green Success row is never mistaken for a real deployment.
+    /// </summary>
+    public bool IsSimulated { get; set; } = false;
+
     public ICollection<DeploymentLog> Logs { get; set; } = new List<DeploymentLog>();
 }

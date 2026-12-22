@@ -5,8 +5,11 @@ html, body {
     font-family: 'Roboto', 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
+/* G1 (EPIC-UI-AUDIT-2026-12): link + validation colors come from the
+   MudBlazor palette so they track the theme instead of the old
+   hard-coded Blazor-template blue/green/red. */
 a, .btn-link {
-    color: #006bb7;
+    color: var(--mud-palette-primary);
 }
 
 h1:focus {
@@ -14,15 +17,15 @@ h1:focus {
 }
 
 .valid.modified:not([type=checkbox]) {
-    outline: 1px solid #26b050;
+    outline: 1px solid var(--mud-palette-success);
 }
 
 .invalid {
-    outline: 1px solid #e50000;
+    outline: 1px solid var(--mud-palette-error);
 }
 
 .validation-message {
-    color: #e50000;
+    color: var(--mud-palette-error);
 }
 
 .blazor-error-boundary {
@@ -82,12 +85,18 @@ h1:focus {
 @media (prefers-reduced-motion: reduce) {
     .mud-button-root,
     .dp-stat-card,
-    .master-detail-content {
+    .master-detail-content,
+    .packages-drop-zone {
         transition-duration: 0ms;
     }
     .mud-button-root:active:not([disabled]):not(.mud-disabled),
     .dp-stat-card:hover,
     .dp-stat-card:active {
+        transform: none;
+    }
+    /* Don't slide the expanded detail in from an offset when the user
+       asked for reduced motion — show it in place. */
+    .master-detail-row .master-detail-content {
         transform: none;
     }
 }
@@ -168,7 +177,7 @@ h1:focus {
    which made the detail "fall out" of the row. */
 .master-detail-row > td {
     padding: 0;
-    background: var(--mud-palette-background-grey);
+    background: var(--mud-palette-background-gray);
     border-left: var(--dp-md-accent-width) solid var(--mud-palette-primary);
 }
 .master-detail-row .master-detail-content {
@@ -191,7 +200,7 @@ h1:focus {
    Was previously hardcoded #1e1e1e/#ddd in DeploymentDetail.razor
    which stayed dark in light mode. */
 .code-surface {
-    background: var(--mud-palette-background-grey);
+    background: var(--mud-palette-background-gray);
     color: var(--mud-palette-text-primary);
     font-family: var(--dp-font-mono);
     font-size: var(--dp-fz-code);
@@ -224,7 +233,9 @@ h1:focus {
     white-space: nowrap;
     text-align: right;
     background: var(--mud-palette-surface);
-    box-shadow: -4px 0 6px -4px rgba(0, 0, 0, 0.12);
+    /* G1: shadow from palette text color (adapts: dark edge on light
+       theme, light edge on dark) instead of hard-coded black. */
+    box-shadow: -4px 0 6px -4px color-mix(in srgb, var(--mud-palette-text-primary) 15%, transparent);
 }
 .dp-packages-table thead th.dp-col-actions {
     z-index: 4;
@@ -260,8 +271,10 @@ h1:focus {
     border: 2px dashed var(--mud-palette-lines-default);
     border-radius: 8px;
     padding: 8px;
-    transition: border-color var(--dp-dur-hover) ease,
-                background-color var(--dp-dur-hover) ease;
+    /* G7: use the shared easing token, not a bare `ease`, so the
+       drop-zone highlight matches every other transition in the app. */
+    transition: border-color var(--dp-dur-hover) var(--dp-ease-out),
+                background-color var(--dp-dur-hover) var(--dp-ease-out);
 }
 .packages-drop-zone.packages-drop-zone-active {
     border-color: var(--mud-palette-primary);
@@ -275,7 +288,7 @@ h1:focus {
     max-height: 70vh;
     overflow: auto;
     border-radius: 8px;
-    background: var(--mud-palette-background-grey);
+    background: var(--mud-palette-background-gray);
 }
 .license-viewer-code {
     margin: 0;
@@ -292,3 +305,11 @@ h1:focus {
     background: none;
     padding: 0;
 }
+/* Structural utilities shared by pages and the extracted dialog components
+   (MergeDialog, ReleasePipelineDialog). No colors — layout only. Global so they
+   apply regardless of which component's CSS-isolation scope renders the markup. */
+.dp-strong { font-weight: 600; }
+.dp-pipeline-list { max-height: 220px; overflow-y: auto; }
+.dp-release-url { overflow-wrap: anywhere; }
+.dp-merge-dialog .dp-merge-conflict-select { min-width: 280px; }
+.dp-merge-dialog .dp-merge-conflicts-list { max-height: 200px; overflow-y: auto; }

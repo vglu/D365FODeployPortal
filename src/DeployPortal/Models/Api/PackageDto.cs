@@ -9,7 +9,7 @@ public class PackageDto
     public string Name { get; set; } = string.Empty;
     public string OriginalFileName { get; set; } = string.Empty;
     public long FileSizeBytes { get; set; }
-    public string PackageType { get; set; } = "LCS";
+    public string PackageType { get; set; } = PackageTypes.Lcs;
     public DateTime UploadedAt { get; set; }
     public int? ParentMergeFromId { get; set; }
     public string? MergeSourceNames { get; set; }

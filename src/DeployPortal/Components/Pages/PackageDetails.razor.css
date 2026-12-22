@@ -1,0 +1,7 @@
+/* Scoped styles for PackageDetails.razor. */
+.dp-package-details ::deep .dp-col-model-actions { width: 100px; }
+.dp-package-details ::deep .dp-col-license-actions { width: 140px; }
+.dp-package-details ::deep .dp-col-when { white-space: nowrap; }
+.dp-package-details ::deep .dp-details-header { flex-wrap: wrap; gap: 8px; }
+.dp-package-details ::deep .dp-summary { background: var(--mud-palette-surface); }
+.dp-package-details ::deep .dp-summary a { overflow-wrap: anywhere; }

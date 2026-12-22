@@ -1,0 +1,26 @@
+/* Log pane: border + background come from the global .code-surface (palette tokens). */
+.log-pane {
+    max-height: clamp(320px, calc(100vh - 480px), 720px);
+    overflow-y: auto;
+    /* Lines never wrap, so long ones scroll sideways instead of growing the row. */
+    overflow-x: auto;
+}
+
+.log-pane:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 2px;
+}
+
+.level-filter {
+    width: 140px;
+}
+
+/* One line = one row of exactly the Virtualize ItemSize (22px), so the spacers stay accurate. */
+.log-line {
+    white-space: pre;
+    height: 22px;
+    line-height: 20px;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
+}
