@@ -52,6 +52,18 @@
 .dp-text-table-aux { font-size: var(--dp-fz-table-aux); }
 .dp-font-mono     { font-family: var(--dp-font-mono); }
 
+/* Width cap for small inputs (e.g. numeric Settings fields). MUST be global,
+   not component-scoped: when put in a .razor.css it compiles to
+   `.dp-max-w-200[b-xxxx]`, but MudBlazor renders the field root WITHOUT the
+   component's scope attribute, so the rule never matches and the field
+   stretches full-width. As a global utility it caps any element with the
+   class. */
+.dp-max-w-200 { max-width: 200px; }
+
+/* Keep short values (sizes like "136.2 KB", durations) on one line so a
+   narrow column does not wrap them. Global for the same reason as above. */
+.dp-nowrap { white-space: nowrap; }
+
 /* Code block — read-only multi-line monospace surface used for
    shell-command examples (Home page snippets, Environments setup
    guide). Wraps long lines, scrolls horizontally if needed.

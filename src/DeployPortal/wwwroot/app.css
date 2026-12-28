@@ -242,14 +242,17 @@ h1:focus {
 }
 .dp-packages-table .dp-col-truncate {
     display: inline-block;
-    max-width: 220px;
+    max-width: 190px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     vertical-align: bottom;
 }
+/* File name repeats most of Name; cap it tighter so the whole table fits a
+   1440-wide window without horizontal scroll (which let the sticky Actions
+   column cover the tail of the Uploaded date). Full value stays in tooltip. */
 .dp-packages-table .dp-col-file {
-    max-width: 260px;
+    max-width: 180px;
 }
 .dp-packages-table th.dp-col-uploaded,
 .dp-packages-table td.dp-col-uploaded {
@@ -262,6 +265,18 @@ h1:focus {
     min-width: 40px;
     text-align: center;
 }
+
+/* Shared wide-table recipe: long free text gets .dp-cell-truncate (full value
+   in title), short values get .dp-nowrap, .dp-dense-cells trims cell padding. */
+.dp-cell-truncate {
+    display: inline-block;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+.dp-dense-cells .mud-table-cell { padding-left: 8px; padding-right: 8px; }
 
 /* Packages page: drop zone.
    Border/highlight come from palette vars so both themes work —
@@ -313,3 +328,64 @@ h1:focus {
 .dp-release-url { overflow-wrap: anywhere; }
 .dp-merge-dialog .dp-merge-conflict-select { min-width: 280px; }
 .dp-merge-dialog .dp-merge-conflicts-list { max-height: 200px; overflow-y: auto; }
+
+/* Deploy selectors sit in half-width panels. Global: scoped ::deep has no
+   scoped ancestor inside MudGrid and would silently not match. */
+td .dp-cell-truncate.dp-env-url { max-width: 180px; }
+
+/* Package tables use a fixed layout: service columns have set widths and the
+   name takes what is left, so a table can never run past its container.
+   Names are never truncated (HFX1 vs HFX5 differ in the tail); they wrap
+   only when the remaining width is really too small. */
+.dp-cell-wrap { overflow-wrap: anywhere; min-width: 0; }
+
+.dp-packages-table table,
+.dp-deploy-table table,
+.dp-pkg-select table { table-layout: fixed; width: 100%; }
+
+.dp-packages-table thead th:first-child { width: 56px; }
+.dp-packages-table th.dp-w-type { width: 110px; }
+.dp-packages-table th.dp-w-size { width: 100px; }
+.dp-packages-table th.dp-col-uploaded { width: 180px; }
+.dp-packages-table th.dp-col-license { width: 48px; }
+.dp-packages-table th.dp-col-filecell { width: 24%; }
+.dp-packages-table .dp-col-truncate.dp-col-file { max-width: 100%; }
+@media (max-width: 1599px) {
+    .dp-packages-table .dp-col-filecell { display: none; }
+}
+
+/* History: ID, Package, Environment, Status, Queued, Completed,
+   Duration | Archived at, Links, Actions. */
+.dp-deploy-table thead th:nth-child(1) { width: 64px; }
+.dp-deploy-table thead th:nth-child(3) { width: 136px; }
+.dp-deploy-table thead th:nth-child(4) { width: 120px; }
+.dp-deploy-table thead th:nth-child(5),
+.dp-deploy-table thead th:nth-child(6) { width: 140px; }
+.dp-deploy-table thead th:nth-child(7) { width: 90px; }
+.dp-deploy-table thead th:nth-child(8) { width: 56px; }
+.dp-deploy-table thead th:nth-child(9) { width: 100px; }
+@media (min-width: 1700px) {
+    .dp-deploy-table thead th:nth-child(5),
+    .dp-deploy-table thead th:nth-child(6) { width: 210px; }
+}
+
+.dp-pkg-select th.dp-w-type { width: 150px; }
+.dp-packages-table td.dp-col-filecell { overflow: hidden; }
+.dp-packages-table td.dp-col-filecell .mud-tooltip-root { display: block; }
+.dp-packages-table td.dp-col-filecell .dp-col-truncate { display: block; }
+@media (max-width: 1599px) { .dp-packages-table td.dp-col-filecell { display: none; } }
+.dp-deploy-table td[data-label="Duration"] { white-space: nowrap; }
+@media (min-width: 1700px) { .dp-deploy-table thead th:nth-child(3) { width: 170px; } }
+
+/* Deploy pickers: title row, one row of filters, one row of column names.
+   Both panels share the structure so their headers line up. */
+.dp-picker .mud-table-toolbar { flex-wrap: wrap; height: auto; padding-top: 8px; padding-bottom: 8px; }
+.dp-picker .mud-table-toolbar > .mud-typography { line-height: 40px; }
+.dp-pick-filters { flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.dp-pick-filters-pkg { grid-template-columns: 2fr 1fr; }
+.dp-pick-filters .mud-input-control { margin: 0; }
+.dp-env-select table { table-layout: fixed; width: 100%; }
+.dp-env-select thead th:first-child { width: 56px; }
+.dp-env-select th.dp-w-type { width: 124px; }
+.dp-env-select th.dp-col-auth { width: 112px; }
+.dp-env-select td .dp-cell-truncate.dp-env-url { display: block; max-width: 100%; }

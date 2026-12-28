@@ -34,7 +34,7 @@
     <MudItem xs="12" lg="6">
         @* A5: a table is not a radiogroup. Region + visually-hidden "Selected:" text on the active row. *@
         <MudPaper Class="pa-0 dp-panel" Elevation="2" role="region" aria-label="Select a package to deploy">
-            <MudTable Items="@_packages" Dense="true" Hover="true" Elevation="0"
+            <MudTable Items="@_packages" Dense="true" Hover="true" Elevation="0" Class="dp-dense-cells dp-pkg-select dp-picker"
                       RowClass="cursor-pointer" RowClassFunc="@PkgRowClass"
                       OnRowClick="@OnPackageRowClick" T="Package"
                       Loading="@_loading" FixedHeader="true"
@@ -56,27 +56,28 @@
                             Selected
                         </MudChip>
                     }
-                </ToolBarContent>
-                <HeaderContent>
-                    <MudTh>
-                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel>
+                    <div class="dp-pick-filters dp-pick-filters-pkg">
                         <MudTextField @bind-Value="_pkgNameFilter" Label="Name contains" Variant="Variant.Outlined"
                                       Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
-                                      Class="dp-col-filter" aria-label="Filter packages: Name contains" />
-                    </MudTh>
-                    <MudTh>
-                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel>
+                                      aria-label="Filter packages: Name contains" />
                         <MudSelect T="string" @bind-Value="_pkgTypeFilter" Label="Package type is" Variant="Variant.Outlined"
-                                   Margin="Margin.Dense" Clearable="true" Class="dp-col-filter"
+                                   Margin="Margin.Dense" Clearable="true"
                                    aria-label="Filter packages: Package type is">
                             @foreach (var t in PackageTypeOptions)
                             {
                                 <MudSelectItem T="string" Value="@t">@t</MudSelectItem>
                             }
                         </MudSelect>
+                    </div>
+                </ToolBarContent>
+                <HeaderContent>
+                    <MudTh>
+                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel>
+                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)" InitialDirection="SortDirection.Descending" Class="ml-4">Uploaded</MudTableSortLabel>
                     </MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)" InitialDirection="SortDirection.Descending">Uploaded</MudTableSortLabel></MudTh>
+                    <MudTh Class="dp-w-type">
+                        <MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel>
+                    </MudTh>
                 </HeaderContent>
                 <RowTemplate>
                     <MudTd DataLabel="Name">
@@ -86,17 +87,14 @@
                                 <span class="visually-hidden">Selected: </span>
                                 <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="Color.Success" aria-hidden="true" />
                             }
-                            <span class="@(_selectedPackageId == context.Id ? "dp-strong" : "")">@context.Name</span>
+                            <div class="dp-pkg-cell">
+                                <span class="dp-cell-wrap @(_selectedPackageId == context.Id ? "dp-strong" : "")">@context.Name</span>
+                                <div class="mud-text-secondary dp-text-table-aux" title="@TimeDisplay.Relative(context.UploadedAt)">@SizeDisplay.Format(context.FileSizeBytes) · @TimeDisplay.Utc(context.UploadedAt)</div>
+                            </div>
                         </MudStack>
                     </MudTd>
                     <MudTd DataLabel="Type">
                         <PackageTypeChip Type="@context.PackageType" />
-                    </MudTd>
-                    <MudTd DataLabel="Size">@SizeDisplay.Format(context.FileSizeBytes)</MudTd>
-                    <MudTd DataLabel="Uploaded">
-                        <MudTooltip Text="@TimeDisplay.Relative(context.UploadedAt)">
-                            <span>@TimeDisplay.Utc(context.UploadedAt)</span>
-                        </MudTooltip>
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>
@@ -124,7 +122,7 @@
        so both panels visually mirror each other and scale together. *@
     <MudItem xs="12" lg="6">
         <MudPaper Class="pa-0 dp-panel" Elevation="2" role="region" aria-label="Select environments to deploy to">
-            <MudTable Items="@_environments" Dense="true" Hover="true" Elevation="0"
+            <MudTable Items="@_environments" Dense="true" Hover="true" Elevation="0" Class="dp-dense-cells dp-env-select dp-picker"
                       RowClass="cursor-pointer" RowClassFunc="@EnvRowClass"
                       OnRowClick="@OnEnvRowClick" T="Models.Environment"
                       Loading="@_loading" FixedHeader="true"
@@ -147,24 +145,22 @@
                         <MudIconButton Icon="@Icons.Material.Filled.Deselect" OnClick="@DeselectAllEnvs"
                                        title="Deselect all environments" aria-label="Deselect all environments" Size="Size.Small" />
                     </MudButtonGroup>
+                    <div class="dp-pick-filters ">
+                        <MudTextField @bind-Value="_envNameFilter" Label="Name contains" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
+                                      aria-label="Filter environments: Name contains" />
+                        <MudTextField @bind-Value="_envUrlFilter" Label="URL contains" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
+                                      aria-label="Filter environments: URL contains" />
+                    </div>
                 </ToolBarContent>
                 <HeaderContent>
                     <MudTh Class="dp-col-check"></MudTh>
                     <MudTh>
                         <MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Name)" InitialDirection="SortDirection.Ascending">Name</MudTableSortLabel>
-                        <MudTextField @bind-Value="_envNameFilter" Label="Name contains" Variant="Variant.Outlined"
-                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
-                                      Class="dp-col-filter" aria-label="Filter environments: Name contains" />
                     </MudTh>
-                    <MudTh>
-                        <MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.Url)">URL</MudTableSortLabel>
-                        <MudTextField @bind-Value="_envUrlFilter" Label="URL contains" Variant="Variant.Outlined"
-                                      Margin="Margin.Dense" Immediate="true" DebounceInterval="200" Clearable="true"
-                                      Class="dp-col-filter" aria-label="Filter environments: URL contains" />
-                    </MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => (int)e.Type)">Type</MudTableSortLabel></MudTh>
+                    <MudTh Class="dp-w-type"><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => (int)e.Type)">Type</MudTableSortLabel></MudTh>
                     <MudTh Class="dp-col-auth">Auth</MudTh>
-                    <MudTh><MudTableSortLabel SortBy="new Func<Models.Environment, object>(e => e.CreatedAt)">Created</MudTableSortLabel></MudTh>
                 </HeaderContent>
                 <RowTemplate>
                     <MudTd Class="dp-col-check-cell">
@@ -174,10 +170,8 @@
                                      aria-label="@($"Select environment {context.Name}")" />
                     </MudTd>
                     <MudTd DataLabel="Name">
-                        <span class="@(_selectedEnvIds.Contains(context.Id) ? "dp-strong" : "")">@context.Name</span>
-                    </MudTd>
-                    <MudTd DataLabel="URL">
-                        <span class="mud-text-secondary dp-text-table-aux">@context.Url</span>
+                        <span class="@(_selectedEnvIds.Contains(context.Id) ? "dp-strong" : "")">@context.Name</span><br />
+                        <span class="mud-text-secondary dp-text-table-aux dp-cell-truncate dp-env-url" title="@context.Url">@context.Url</span>
                     </MudTd>
                     <MudTd DataLabel="Type">
                         <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
@@ -189,11 +183,6 @@
                         { <MudChip T="string" Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary">SP</MudChip> }
                         else
                         { <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">Interactive</MudChip> }
-                    </MudTd>
-                    <MudTd DataLabel="Created">
-                        <MudTooltip Text="@TimeDisplay.Relative(context.CreatedAt)">
-                            <span>@TimeDisplay.Utc(context.CreatedAt)</span>
-                        </MudTooltip>
                     </MudTd>
                 </RowTemplate>
                 <NoRecordsContent>

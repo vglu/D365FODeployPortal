@@ -20,7 +20,7 @@ public static class EnvironmentTypeDisplay
     public static string Label(EnvironmentType type) => type switch
     {
         EnvironmentType.Uat => "UAT",
-        EnvironmentType.Unknown => "—",
+        EnvironmentType.Unknown => "Not set",
         _ => type.ToString()
     };
 

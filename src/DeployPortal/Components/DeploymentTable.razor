@@ -3,7 +3,7 @@
    Filtering is per-column (package, environment, status, queued range) - there is deliberately no free-text box. *@
 @inject NavigationManager Nav
 
-<div class="dp-deploy-table">
+<div class="dp-deploy-table dp-dense-cells">
     <MudStack Row="true" Wrap="Wrap.Wrap" Class="mb-4 mt-4" Spacing="3" AlignItems="AlignItems.Center">
         <MudSelect T="int?" Value="PackageId" ValueChanged="PackageIdChanged" Label="Package" Variant="Variant.Outlined"
                    Clearable="true" Class="dp-filter-field">
@@ -55,10 +55,6 @@
             <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.Environment.Name))">Environment</MudTableSortLabel></MudTh>
             <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => DeploymentStatusDisplay.Label(x.Status)))">Status</MudTableSortLabel></MudTh>
             <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.QueuedAt))">Queued</MudTableSortLabel></MudTh>
-            @if (!Archived)
-            {
-                <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.StartedAt ?? DateTime.MinValue))">Started</MudTableSortLabel></MudTh>
-            }
             <MudTh><MudTableSortLabel SortBy="@(new Func<Deployment, object>(x => x.CompletedAt ?? DateTime.MinValue))">Completed</MudTableSortLabel></MudTh>
             @if (Archived)
             {
@@ -78,7 +74,7 @@
                 <MudLink Href="@($"/deployments/{context.Id}")" Typo="Typo.body2" aria-label="@($"Open deployment {context.Id}")">#@context.Id</MudLink>
             </MudTd>
             <MudTd DataLabel="Package">
-                <MudLink Href="@($"/packages/{context.Package.Id}/details")" Typo="Typo.body2" Class="cursor-pointer">
+                <MudLink Href="@($"/packages/{context.Package.Id}/details")" Typo="Typo.body2" Class="cursor-pointer dp-cell-wrap">
                     @context.Package.Name
                 </MudLink>
             </MudTd>
@@ -98,10 +94,6 @@
                 }
             </MudTd>
             <MudTd DataLabel="Queued">@TimeCell(context.QueuedAt)</MudTd>
-            @if (!Archived)
-            {
-                <MudTd DataLabel="Started">@TimeCell(context.StartedAt)</MudTd>
-            }
             <MudTd DataLabel="Completed">@TimeCell(context.CompletedAt)</MudTd>
             @if (Archived)
             {

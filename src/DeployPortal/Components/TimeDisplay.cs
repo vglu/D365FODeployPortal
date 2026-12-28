@@ -35,14 +35,14 @@ public static class TimeDisplay
         return $"{(int)delta.TotalDays} d ago";
     }
 
-    /// <summary>A completed duration as a compact string, e.g. "1m 42s", "3h 05m". Dash when either end is null.</summary>
+    /// <summary>A completed duration as a compact string, to the minute, e.g. "42m", "3h 05m", "<1m". Dash when either end is null.</summary>
     public static string Duration(DateTime? start, DateTime? end)
     {
         if (start is null || end is null) return Dash;
         var d = AsUtc(end.Value) - AsUtc(start.Value);
         if (d < TimeSpan.Zero) d = TimeSpan.Zero;
         if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes:D2}m";
-        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds:D2}s";
-        return $"{d.Seconds}s";
+        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m";
+        return "<1m";
     }
 }

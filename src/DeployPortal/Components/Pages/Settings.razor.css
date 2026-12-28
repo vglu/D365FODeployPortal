@@ -2,9 +2,8 @@
     word-break: break-all;
 }
 
-.dp-max-w-200 {
-    max-width: 200px;
-}
+/* .dp-max-w-200 moved to global tokens.css — a component-scoped rule does
+   not match MudBlazor field roots (they lack this component's scope attr). */
 
 .dp-save-bar {
     position: sticky;

@@ -44,32 +44,24 @@
     @if (_package != null)
     {
         <MudPaper Outlined="true" Class="pa-3 dp-summary">
-            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="6">
-                <div>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Id</MudText>
-                    <MudText Typo="Typo.body2">@_package.Id</MudText>
-                </div>
-                <div>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Size</MudText>
-                    <MudText Typo="Typo.body2">@SizeDisplay.Format(_package.FileSizeBytes)</MudText>
-                </div>
-                <div>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Uploaded</MudText>
-                    <MudTooltip Text="@TimeDisplay.Relative(_package.UploadedAt)">
-                        <MudText Typo="Typo.body2">@TimeDisplay.Utc(_package.UploadedAt)</MudText>
-                    </MudTooltip>
-                </div>
-                <div>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Source</MudText>
+            @* One line of "Label: value" pairs. *@
+            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="6">
+                <MudText Typo="Typo.body2"><span class="mud-text-secondary">Id:</span> @_package.Id</MudText>
+                <MudText Typo="Typo.body2"><span class="mud-text-secondary">Size:</span> @SizeDisplay.Format(_package.FileSizeBytes)</MudText>
+                <MudTooltip Text="@TimeDisplay.Relative(_package.UploadedAt)">
+                    <MudText Typo="Typo.body2"><span class="mud-text-secondary">Uploaded:</span> @TimeDisplay.Utc(_package.UploadedAt)</MudText>
+                </MudTooltip>
+                <MudText Typo="Typo.body2">
+                    <span class="mud-text-secondary mr-1">Source:</span>
                     @if (!string.IsNullOrWhiteSpace(_package.DevOpsTaskUrl))
                     {
                         <MudLink Href="@_package.DevOpsTaskUrl" Target="_blank" Typo="Typo.body2" rel="noopener noreferrer">@_package.DevOpsTaskUrl</MudLink>
                     }
                     else
                     {
-                        <MudText Typo="Typo.body2">Uploaded directly</MudText>
+                        @:Uploaded directly
                     }
-                </div>
+                </MudText>
             </MudStack>
         </MudPaper>
     }
@@ -117,7 +109,7 @@
                         }
                         <MudTd DataLabel="File">@(context.ZipFileName ?? "-")</MudTd>
                         <MudTd DataLabel="Version">@(context.Version ?? "-")</MudTd>
-                        <MudTd DataLabel="Size">@SizeDisplay.Format(context.SizeBytes)</MudTd>
+                        <MudTd DataLabel="Size" Class="dp-nowrap">@SizeDisplay.Format(context.SizeBytes)</MudTd>
                         <MudTd DataLabel="Actions">
                             @if (context.DownloadFileName != null)
                             {
@@ -165,7 +157,7 @@
                     </HeaderContent>
                     <RowTemplate>
                         <MudTd DataLabel="File name">@context.FileName</MudTd>
-                        <MudTd DataLabel="Size">@SizeDisplay.Format(context.SizeBytes)</MudTd>
+                        <MudTd DataLabel="Size" Class="dp-nowrap">@SizeDisplay.Format(context.SizeBytes)</MudTd>
                         <MudTd DataLabel="Actions">
                             <MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small"
                                             OnClick="@(async () => await ViewLicense(context))" title="View / Copy" aria-label="@($"View license {context.FileName}")" />

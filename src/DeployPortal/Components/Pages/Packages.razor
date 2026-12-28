@@ -63,7 +63,7 @@
 <MudTable @ref="_table" Items="@_packages" Dense="true" Hover="true" Elevation="0" Loading="@_loading"
           MultiSelection="true" @bind-SelectedItems="_selectedForMerge" SelectOnRowClick="false"
           Filter="new Func<Package, bool>(FilterFunc)" FixedHeader="true"
-          Breakpoint="Breakpoint.None" Class="dp-packages-table">
+          Breakpoint="Breakpoint.None" Class="dp-packages-table dp-dense-cells">
     <ToolBarContent>
         <MudText Typo="Typo.h6">Active packages</MudText>
         @if (_selectedForMerge.Count >= 1)
@@ -99,9 +99,9 @@
     </ToolBarContent>
     <HeaderContent>
         <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel></MudTh>
-        <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
-        <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel></MudTh>
-        <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
+        <MudTh Class="dp-col-filecell"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
+        <MudTh Class="dp-w-type"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel></MudTh>
+        <MudTh Class="dp-w-size"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
         <MudTh Class="dp-col-uploaded"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)" InitialDirection="SortDirection.Descending">Uploaded</MudTableSortLabel></MudTh>
         <MudTh Class="dp-col-license">
             <MudTooltip Text="License files"><MudIcon Icon="@Icons.Material.Filled.Gavel" Size="Size.Small" /></MudTooltip>
@@ -120,11 +120,11 @@
                                    title="Show source packages" />
                 }
                 <MudTooltip Text="@($"Open package contents: {context.Name}")">
-                    <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-col-truncate">@context.Name</MudLink>
+                    <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-cell-wrap">@context.Name</MudLink>
                 </MudTooltip>
             </MudStack>
         </MudTd>
-        <MudTd DataLabel="File">
+        <MudTd DataLabel="File" Class="dp-col-filecell">
             <MudTooltip Text="@context.OriginalFileName">
                 <span class="mud-text-secondary dp-text-table-aux dp-col-truncate dp-col-file">@context.OriginalFileName</span>
             </MudTooltip>
@@ -305,7 +305,7 @@
             </ToolBarContent>
             <HeaderContent>
                 <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.Name)">Name</MudTableSortLabel></MudTh>
-                <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
+                <MudTh Class="dp-col-filecell"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.OriginalFileName)">File</MudTableSortLabel></MudTh>
                 <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.PackageType)">Package type</MudTableSortLabel></MudTh>
                 <MudTh><MudTableSortLabel SortBy="new Func<Package, object>(p => p.FileSizeBytes)">Size</MudTableSortLabel></MudTh>
                 <MudTh Class="dp-col-uploaded"><MudTableSortLabel SortBy="new Func<Package, object>(p => p.UploadedAt)">Uploaded</MudTableSortLabel></MudTh>
@@ -315,10 +315,10 @@
             <RowTemplate>
                 <MudTd DataLabel="Name">
                     <MudTooltip Text="@($"Open package contents: {context.Name}")">
-                        <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-col-truncate">@context.Name</MudLink>
+                        <MudLink Href="@($"/packages/{context.Id}/details")" Class="dp-cell-wrap">@context.Name</MudLink>
                     </MudTooltip>
                 </MudTd>
-                <MudTd DataLabel="File">
+                <MudTd DataLabel="File" Class="dp-col-filecell">
                     <MudTooltip Text="@context.OriginalFileName">
                         <span class="mud-text-secondary dp-text-table-aux dp-col-truncate dp-col-file">@context.OriginalFileName</span>
                     </MudTooltip>

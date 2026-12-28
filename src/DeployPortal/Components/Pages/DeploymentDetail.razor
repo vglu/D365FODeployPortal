@@ -220,11 +220,11 @@ else if (_deployment != null)
         else
         {
             <Virtualize Items="FilteredLogs" Context="log" ItemSize="22" OverscanCount="20">
-                <div class="log-line @(log.Level == "Error" ? "log-error" : log.Level == "Warning" ? "log-warning" : "")">
-                    <span class="log-ts">@FormatLogTime(log.Timestamp)</span>
-                    <span class="log-tag">[@log.Level]</span>
-                    @log.Message
-                </div>
+                @* Keep the ts/tag/message on ONE source line: .log-line uses
+                   white-space: pre, so newlines and indentation between these
+                   spans would render literally and overlap inside the fixed
+                   22px row height. Single spaces below are intentional. *@
+                <div class="log-line @(log.Level == "Error" ? "log-error" : log.Level == "Warning" ? "log-warning" : "")"><span class="log-ts">@FormatLogTime(log.Timestamp)</span> <span class="log-tag">[@log.Level]</span> @log.Message</div>
             </Virtualize>
         }
     </div>

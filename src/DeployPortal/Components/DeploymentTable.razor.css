@@ -1,16 +1,50 @@
 /* Scoped styles for DeploymentTable. ::deep reaches into MudBlazor child components. */
 .dp-deploy-table ::deep .dp-filter-field {
-    flex: 1 1 200px;
+    flex: 1 1 180px;
     max-width: 300px;
     min-width: 160px;
 }
 
+/* MudDateRangePicker fix: in this filter row the range picker renders its
+   outlined field ~200px tall (MudBlazor 8.x sizing quirk of the
+   picker-input-button variant — the empty popover wrapper drives the
+   control height, and it cascades control -> input-container -> input).
+   Pin the field chain to the normal outlined-input height so "Queued
+   between (UTC)" lines up with the three selects instead of ballooning
+   into a tall empty box that pushes the calendar icon off the button. */
+.dp-deploy-table ::deep .dp-filter-field.mud-picker .mud-input-control,
+.dp-deploy-table ::deep .dp-filter-field.mud-picker .mud-input-control-input-container,
+.dp-deploy-table ::deep .dp-filter-field.mud-picker .mud-input {
+    height: 56px !important;
+    min-height: 56px !important;
+}
+
+/* MudDateRangePicker copies Class onto its inner inputs and adornment too.
+   Without this reset each of them gets the 160px minimum and the calendar
+   button is pushed past the edge of the page. */
+.dp-deploy-table ::deep .dp-filter-field.mud-picker { flex-basis: 250px; }
+.dp-deploy-table ::deep .dp-filter-field.mud-picker .dp-filter-field {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+}
+.dp-deploy-table ::deep .dp-filter-field.mud-picker .mud-input-adornment.dp-filter-field { flex: 0 0 auto; }
+
 .dp-deploy-table ::deep .dp-col-links,
 .dp-deploy-table ::deep .dp-col-actions {
-    width: 1%;
+
     white-space: nowrap;
 }
 
 .dp-deploy-table ::deep .dp-cell-center {
     text-align: center;
 }
+
+/* MudSelect keeps Class on its inner input; the flex item is the .mud-select
+   wrapper, so it needs its own basis or the Apply button wraps. */
+.dp-deploy-table ::deep > div > .mud-select { flex: 1 1 180px; min-width: 0; max-width: 300px; }
+
+/* 1440px fit */
+/* actions stay on one line */
+.dp-deploy-table ::deep td[data-label="Actions"] { white-space: nowrap; }
+.dp-deploy-table ::deep td[data-label="Actions"] .mud-stack { flex-wrap: nowrap; }
